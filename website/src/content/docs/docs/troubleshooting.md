@@ -151,6 +151,9 @@ fail with `Protocol not supported` (`EPROTONOSUPPORT`) when they open a
 python3 -c 'import socket; socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 6).close()'
 ```
 
+It prints nothing when the socket works, and fails with `OSError: [Errno 93]
+Protocol not supported` when it doesn't.
+
 The sandbox kernel comes with microsandbox. It's built without
 `CONFIG_XFRM_USER` and can't load modules, so nothing in the sandbox can turn it
 on.
