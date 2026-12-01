@@ -140,3 +140,32 @@ There's no resume command. Stop the sandbox with `fbk stop`, then run `fbk
 start` or `fbk upgrade` again.
 
 See [`fbk upgrade`](/docs/command-line-reference/#fbk-upgrade).
+
+## Cilium or IPsec tools fail with Protocol not supported
+
+Cilium in a Kind cluster inside the sandbox, `ip xfrm` and other IPsec tools
+fail with `Protocol not supported` (`EPROTONOSUPPORT`) when they open a
+`NETLINK_XFRM` socket. Check whether your sandbox has the socket with:
+
+```sh
+python3 -c 'import socket; socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 6).close()'
+```
+
+It prints nothing when the socket works, and fails with `OSError: [Errno 93]
+Protocol not supported` when it doesn't.
+
+The sandbox kernel comes with microsandbox. It's built without
+`CONFIG_XFRM_USER` and can't load modules, so nothing in the sandbox can turn it
+on.
+
+Until a microsandbox release enables it, run Kind with its default network
+plugin, `kindnet`, instead of Cilium: remove `disableDefaultCNI: true` from the
+`networking` section of your Kind config, or create the cluster without a
+config:
+
+```sh
+kind create cluster
+```
+
+Test Cilium-specific features outside the sandbox. Follow
+[issue #316](https://github.com/wmeints/firebrick/issues/316) for the fix.

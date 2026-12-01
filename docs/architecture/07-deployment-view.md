@@ -123,10 +123,15 @@ distribution.
 which needs KVM on Linux, Apple Silicon on macOS, or the Windows Hypervisor
 Platform (WHP) on Windows 11, where microsandbox's support is a preview. On
 Windows the runtime is `msb.exe` and `libkrunfw.dll`. `fbkd` embeds the runtime
-that matches the `microsandbox` crate it's built with (currently `0.7.14`). On
+that matches the `microsandbox` crate it's built with (currently `0.7.16`). On
 startup it extracts that runtime when none is installed, and replaces an
 installed runtime with another version. See
 [ADR 0002](decisions/0002-embed-the-microsandbox-runtime-in-anvild.md).
+
+The guest kernel is part of `libkrunfw`, so its features follow the microsandbox
+release. It is built without module support and without `CONFIG_XFRM_USER`, so
+`NETLINK_XFRM` sockets, and with them Cilium and IPsec tools, don't work in a
+sandbox (issue #316).
 
 - The runtime, microsandbox's database (`db/msb.db`), its `config.json`, the
   images and the sandboxes live in firebrick's own microsandbox home,
