@@ -128,6 +128,11 @@ startup it extracts that runtime when none is installed, and replaces an
 installed runtime with another version. See
 [ADR 0002](decisions/0002-embed-the-microsandbox-runtime-in-anvild.md).
 
+The guest kernel is part of `libkrunfw`, so its features follow the microsandbox
+release. It is built without module support and without `CONFIG_XFRM_USER`, so
+`NETLINK_XFRM` sockets, and with them Cilium and IPsec tools, don't work in a
+sandbox (issue #316).
+
 - The runtime, microsandbox's database (`db/msb.db`), its `config.json`, the
   images and the sandboxes live in firebrick's own microsandbox home,
   `$XDG_STATE_HOME/firebrick/msb` (by default `~/.local/state/firebrick/msb`).

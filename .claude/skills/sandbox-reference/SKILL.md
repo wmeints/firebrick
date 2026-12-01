@@ -160,6 +160,17 @@ exit race, were verified on 0.7.8 by running VMs and only checked against the
   old size afterwards with `modify().root_disk_size(..).next_start()`. `fbkd`
   sizes it from `volumes.root` (ADR 0059).
 
+**Guest kernel**
+
+- The guest kernel is the prebuilt `libkrunfw` of the microsandbox release
+  (`bundle_download_url(PREBUILT_VERSION, ..)` in `$M/build.rs`), built from the
+  `krunfw` branch of `superradcompany/libkrunfw`. Its configs
+  (`config-libkrunfw_<arch>`) set no `CONFIG_MODULES`, so a missing feature
+  can't be loaded at runtime; it has to be enabled upstream.
+- `CONFIG_XFRM_USER` isn't set, so opening a `NETLINK_XFRM` socket fails with
+  `EPROTONOSUPPORT`. Cilium, `ip xfrm` and IPsec tools don't work (#316;
+  upstream fix superradcompany/libkrunfw#44). Verified on 0.7.16.
+
 **Guest filesystem**
 
 - `/run` isn't a tmpfs: it sits on the overlayfs root, whose upper layer
