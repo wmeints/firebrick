@@ -21,7 +21,6 @@ clap = { version = "4.6.7", features = ["derive"] }
 tokio = { version = "1.53.2", features = ["full"] }
 tonic = "0.14.6"
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 firebrick-utils = { workspace = true }
 tower = "0.5.3"
 hyper-util = { version = "0.1.21", features = ["tokio"] }
