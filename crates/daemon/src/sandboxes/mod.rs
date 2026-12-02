@@ -17,6 +17,7 @@ use crate::guest::clipboard::{self, Clipboards, HostClipboard};
 use crate::guest::netlog::{NetLogs, Record};
 use crate::guest::open::{Opener, Relays};
 use crate::host_config;
+use crate::sandboxes::provision::cert_dir;
 use crate::sandboxes::provision::dns;
 use crate::sandboxes::provision::env;
 use crate::sandboxes::provision::git::{self, GitIdentity};
@@ -652,7 +653,8 @@ impl SandboxManager {
         }
     }
     /// Connects to the sandbox a start request left running, starts its URL relay unless it has
-    /// one, gives it the request's git identity and builds its Java trust store, logging a
+    /// one, gives it the request's git identity, adds the interception CA to its certificate
+    /// directory and builds its Java trust store, logging a
     /// warning when it can't connect. Returns why the trust store couldn't be built.
     async fn set_up_running(&self, request: StartSandbox<'_>) -> Result<(), java::BuildError> {
         let sb = match connect(request.name).await {
@@ -674,6 +676,7 @@ impl SandboxManager {
             git::apply(&sb, identity).await;
         }
 
+        cert_dir::apply(&sb).await;
         java::apply(&sb).await
     }
     /// Creates a sandbox, then installs its workspace's mise tools when the request enables

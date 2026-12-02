@@ -3150,6 +3150,32 @@ async fn java_trusts_the_tls_interception_ca_and_keeps_the_users_options() {
     );
 }
 
+#[tokio::test]
+async fn the_certificate_directory_trusts_the_tls_interception_ca() {
+    let name: &str = &sandbox_name("network-cert-dir");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("network-cert-dir").await;
+    let mut client = daemon.client().await;
+    let request = StartSandboxRequest {
+        image: CURL_IMAGE.to_string(),
+        network: Some(allow_policy(true, &["example.com"])),
+        ..start_request(name)
+    };
+    start_and_wait(&mut client, request).await;
+
+    // Trusts only the hashed certificates in the directory, not the bundle.
+    let script = "echo | openssl s_client -connect example.com:443 -servername example.com \
+                  -no-CAfile -no-CAstore -CApath /etc/ssl/certs 2>&1 | grep 'Verify return'; \
+                  sleep 1";
+    let (output, _) = run_command(&mut client, name, "sh", &["-c", script]).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    assert!(output.contains("Verify return code: 0 (ok)"), "{output}");
+}
+
 /// Downloads a JDK into the sandbox and requests the URL with Java's HTTP client, see
 /// [`JAVA_FETCH_SCRIPT`]. Returns the output and the exit code.
 async fn java_fetch(

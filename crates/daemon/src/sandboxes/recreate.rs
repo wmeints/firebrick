@@ -14,6 +14,7 @@ use super::{
     sync_ssh_config,
 };
 use crate::guest::clipboard;
+use crate::sandboxes::provision::cert_dir;
 use crate::sandboxes::provision::java;
 use crate::sandboxes::provision::mise::{self};
 use crate::sandboxes::provision::network;
@@ -211,6 +212,7 @@ impl SandboxManager {
         if was_live {
             // `apply` logs a failed build, and the next start reports it to the user. The
             // update itself succeeded, so its response doesn't fail over it.
+            cert_dir::apply(&recreated).await;
             java::apply(&recreated).await.ok();
         } else {
             // The recreated sandbox boots, so stop it again; it builds the store when it

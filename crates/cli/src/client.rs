@@ -17,6 +17,12 @@ const DAEMON_BINARY: &str = "fbkd";
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(5);
 const DAEMON_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Variables that replace the OS trust store of rustls and OpenSSL with the paths they name.
+/// The daemon doesn't inherit them: a workspace's mise config can set them for its own tools,
+/// and microsandbox's TLS proxy in the runtimes `fbkd` starts would then trust only those paths,
+/// so every intercepted HTTPS request fails when they hold no roots.
+const HOST_CA_VARS: [&str; 2] = ["SSL_CERT_FILE", "SSL_CERT_DIR"];
+
 /// A client of the daemon's gRPC API.
 type Client = SandboxManagementServiceClient<Channel>;
 
@@ -258,8 +264,8 @@ async fn wait_for_daemon(socket_path: &Path, mut child: Child) -> Result<Stream>
     }
 }
 
-/// Returns the command that starts the daemon detached from the terminal, without stdio. On
-/// Windows it's created with the `extra_flags` too.
+/// Returns the command that starts the daemon detached from the terminal, without stdio and
+/// without the [`HOST_CA_VARS`]. On Windows it's created with the `extra_flags` too.
 fn daemon_command(extra_flags: u32) -> Command {
     // Runs `fbkd` from next to `fbk` or from the user's PATH.
     // foxguard: ignore[rs/no-command-injection]
@@ -268,6 +274,9 @@ fn daemon_command(extra_flags: u32) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    for var in HOST_CA_VARS {
+        command.env_remove(var);
+    }
     detach(&mut command, extra_flags);
     command
 }
@@ -491,5 +500,18 @@ mod tests {
         assert_eq!(daemon_binary_in(None), PathBuf::from("fbkd"));
         std::fs::write(&daemon, "").unwrap();
         assert_eq!(daemon_binary_in(Some(dir.path())), daemon);
+    }
+
+    #[test]
+    fn daemon_command_drops_the_shells_ca_certificate_paths() {
+        let command = daemon_command(0);
+        let removed: Vec<_> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_os_string())
+            .collect();
+
+        assert!(removed.contains(&"SSL_CERT_FILE".into()), "{removed:?}");
+        assert!(removed.contains(&"SSL_CERT_DIR".into()), "{removed:?}");
     }
 }
