@@ -654,15 +654,15 @@ impl SandboxManager {
     }
     /// Connects to the sandbox a start request left running, starts its URL relay unless it has
     /// one, gives it the request's git identity, adds the interception CA to its certificate
-    /// directory and builds its Java trust store, logging a
-    /// warning when it can't connect. Returns why the trust store couldn't be built.
+    /// directory and builds its Java trust store, logging a warning when it can't connect.
+    /// Returns why the trust store couldn't be built.
     async fn set_up_running(&self, request: StartSandbox<'_>) -> Result<(), java::BuildError> {
         let sb = match connect(request.name).await {
             Ok(sb) => sb,
             Err(err) => {
                 tracing::warn!(
-                    "failed to start the URL relay, set the git identity and build the Java \
-                     trust store of sandbox {}: {err}",
+                    "failed to start the URL relay, set the git identity, link the TLS \
+                     interception CA and build the Java trust store of sandbox {}: {err}",
                     request.name
                 );
                 return Ok(());
@@ -897,7 +897,7 @@ fn wanted_env(
     let spec = sb.config()?.spec;
     let env = requested.cloned().unwrap_or_else(|| env::stored(&spec));
 
-    Ok(java::with_tool_options(env, java::intercepts(&spec)))
+    Ok(java::with_tool_options(env, provision::intercepts(&spec)))
 }
 
 /// Whether the sandbox installs its workspace's mise tools on start.

@@ -4,10 +4,9 @@
 //! with `JAVA_TOOL_OPTIONS`. The store doesn't belong to a JDK, so it also covers JDKs installed
 //! after the sandbox started.
 
-use super::{ExitError, check_exit};
+use super::{ExitError, check_exit, intercepts};
 use crate::secrets::Secret;
 use firebrick_spec::NetworkSpec;
-use microsandbox::sandbox::SandboxSpec;
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -67,11 +66,6 @@ pub enum BuildError {
 /// enforced network policy or at least one secret turns it on.
 pub fn will_intercept(network: &NetworkSpec, secrets: &[Secret]) -> bool {
     (network.is_enabled() && network.enforce) || !secrets.is_empty()
-}
-
-/// Whether the sandbox with the spec has TLS interception.
-pub fn intercepts(spec: &SandboxSpec) -> bool {
-    spec.network.tls.as_ref().is_some_and(|tls| tls.enabled)
 }
 
 /// Returns the variables with [`TRUST_STORE_OPTIONS`] at the end of `JAVA_TOOL_OPTIONS` when
@@ -175,6 +169,7 @@ mod tests {
     use super::*;
     use crate::sandboxes::provision::network;
     use firebrick_spec::NetworkRule;
+    use microsandbox::sandbox::SandboxSpec;
 
     fn vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs

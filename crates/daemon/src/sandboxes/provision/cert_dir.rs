@@ -2,7 +2,7 @@
 //! appends the CA to the system bundle, so clients that look certificates up by hash in
 //! `/etc/ssl/certs`, such as OpenSSL with `SSL_CERT_DIR` and no bundle, don't trust it.
 
-use super::{ExitError, check_exit};
+use super::{ExitError, check_exit, intercepts};
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::time::Duration;
 use thiserror::Error;
@@ -11,7 +11,7 @@ use thiserror::Error;
 const CA_PATH: &str = "/.msb/tls/ca.pem";
 
 /// Guest path of the certificate directory, which OpenSSL also reaches as `/usr/lib/ssl/certs`.
-pub const CERT_DIR: &str = "/etc/ssl/certs";
+const CERT_DIR: &str = "/etc/ssl/certs";
 
 /// How long linking the CA gets in the sandbox.
 const LINK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -42,7 +42,7 @@ enum LinkError {
 /// Links the interception CA into [`CERT_DIR`] as root when the running sandbox has TLS
 /// interception. A failure logs a warning: the sandbox still trusts the CA through the bundle.
 pub async fn apply(sb: &Sandbox) {
-    if !super::java::intercepts(&sb.config().spec) {
+    if !intercepts(&sb.config().spec) {
         return;
     }
 

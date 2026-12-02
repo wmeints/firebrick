@@ -3162,18 +3162,35 @@ async fn the_certificate_directory_trusts_the_tls_interception_ca() {
         network: Some(allow_policy(true, &["example.com"])),
         ..start_request(name)
     };
-    start_and_wait(&mut client, request).await;
+    start_and_wait(&mut client, request.clone()).await;
 
-    // Trusts only the hashed certificates in the directory, not the bundle.
-    let script = "echo | openssl s_client -connect example.com:443 -servername example.com \
-                  -no-CAfile -no-CAstore -CApath /etc/ssl/certs 2>&1 | grep 'Verify return'; \
-                  sleep 1";
-    let (output, _) = run_command(&mut client, name, "sh", &["-c", script]).await;
+    let first = verify_with_cert_dir(&mut client, name).await;
+    stop_sandbox(&mut client, name).await;
+    start_and_wait(&mut client, request).await;
+    let restarted = verify_with_cert_dir(&mut client, name).await;
 
     daemon.stop().await;
     remove_sandbox(name).await;
 
-    assert!(output.contains("Verify return code: 0 (ok)"), "{output}");
+    for output in [first, restarted] {
+        // The interception CA issued the certificate, and the directory alone trusts it.
+        assert!(output.contains("microsandbox CA"), "{output}");
+        assert!(output.contains("Verify return code: 0 (ok)"), "{output}");
+    }
+}
+
+/// Connects to `example.com` with OpenSSL, trusting only the hashed certificates in
+/// `/etc/ssl/certs` and not the bundle, and returns the issuer and the verification result.
+async fn verify_with_cert_dir(
+    client: &mut SandboxManagementServiceClient<Channel>,
+    name: &str,
+) -> String {
+    let script = "echo | openssl s_client -connect example.com:443 -servername example.com \
+                  -no-CAfile -no-CAstore -CApath /etc/ssl/certs 2>&1 \
+                  | grep -E 'issuer=|Verify return'; sleep 1";
+    let (output, _) = run_command(client, name, "sh", &["-c", script]).await;
+
+    output
 }
 
 /// Downloads a JDK into the sandbox and requests the URL with Java's HTTP client, see
