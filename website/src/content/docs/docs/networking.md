@@ -79,14 +79,19 @@ does:
   [secrets](/docs/secrets/). The interception checks the servers against your
   host's system trust store.
 
-The sandbox trusts both through its system bundle
-`/etc/ssl/certs/ca-certificates.crt`, and through `/etc/ssl/certs` for tools
-that only read `SSL_CERT_DIR=/usr/lib/ssl/certs`. It points `SSL_CERT_FILE`,
-`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` at the bundle,
-so Python, curl and Node use it instead of roots of their own; a value you set
-in `env` wins. A custom image needs `openssl` for `/etc/ssl/certs`; without it,
-only the bundle trusts them and the daemon log has a warning. A sandbox created
-before Firebrick copied your host's roots gets them with `fbk upgrade`.
+The sandbox trusts both through Firebrick's bundle
+`/etc/firebrick/ca-certificates.crt`, which Firebrick writes from the image's
+system bundle and both kinds of certificate authorities each time the sandbox
+starts, and through `/etc/ssl/certs` for tools that only read
+`SSL_CERT_DIR=/usr/lib/ssl/certs`. It points `SSL_CERT_FILE`,
+`REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` at the bundle, so Python and curl use
+it instead of roots of their own, and `NODE_EXTRA_CA_CERTS`, so Node adds it to
+its built-in roots. A value you set in `env` wins, and a value the image sets is
+hidden, so set it in `env` instead. A custom image needs `openssl` for
+`/etc/ssl/certs`; without it, only the bundles trust them and the daemon log has
+a warning. A sandbox created before Firebrick copied your host's roots gets them
+the next time it's recreated: when `fbk network` changes its settings, when `fbk
+upgrade` moves it to a new image, or after `fbk rm` and `fbk start`.
 
 Java trusts them through `JAVA_TOOL_OPTIONS`, which points every JVM at a trust
 store Firebrick builds when the sandbox starts, so JDKs you install later with

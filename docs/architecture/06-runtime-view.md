@@ -538,31 +538,43 @@ A sandbox trusts two kinds of CAs beyond its image's roots
   them.
 - With TLS interception, microsandbox's interception CA at `/.msb/tls/ca.pem`.
 
-The guest agent appends both files to the system bundle
-`/etc/ssl/certs/ca-certificates.crt`. microsandbox points `SSL_CERT_FILE`,
-`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` at it only with
-TLS interception, so fbkd sets them to the bundle in every sandbox with a
-network, unless the spec's `env` sets them. It does that when it creates or
-recreates the sandbox and when `StartSandbox` syncs the variables of a stopped
-one, and records them in the `firebrick.env` label; without a network it removes
-the ones that point at the bundle. Node, Python's `requests` and curl would
-otherwise use roots of their own and reject connections the proxy re-signed.
+The guest agent appends both files to the image's system bundle, but its path
+differs per distribution, and `update-ca-certificates` or `update-ca-trust`
+rebuilds it without them, for example when a package installs another CA. So
+right after the sandbox boots, when fbkd creates, starts or recreates it and
+before it installs the mise tools, fbkd writes Firebrick's own bundle
+`/etc/firebrick/ca-certificates.crt` as root: the first system bundle the image
+has (`/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt` or
+`/etc/ssl/ca-bundle.pem`), followed by the two files, replacing the old bundle
+at once. A sandbox that was already running keeps the bundle of its boot.
+
+microsandbox points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
+`NODE_EXTRA_CA_CERTS` at the system bundle only with TLS interception, so fbkd
+sets them to Firebrick's bundle in every sandbox with a network, unless the
+spec's `env` sets them. It does that when it creates or recreates the sandbox
+and when `StartSandbox` syncs the variables of a stopped one, and records them
+in the `firebrick.env` label; without a network it removes the ones that point
+at the bundle. Python's `requests` and curl would otherwise use roots of their
+own, and Node only its built-in roots, which `NODE_EXTRA_CA_CERTS` adds the
+bundle to, and they would reject connections the proxy re-signed. Because the
+sandbox's variables override the image's, a value the image sets for one of them
+is hidden; set it in the spec's `env` instead.
 
 The certificate directory `/etc/ssl/certs`, where OpenSSL looks certificates up
 by their hash, gets neither file from the agent. A client that only reads the
 directory, such as one started with `SSL_CERT_DIR=/usr/lib/ssl/certs` and no
 bundle, would reject them with `self-signed certificate in certificate chain`.
-Once a sandbox with a network runs, fbkd therefore writes each certificate of
-the two files to its own `/etc/ssl/certs/firebrick-<file>-<n>.pem` as root,
-after removing the ones of an earlier boot, and runs `openssl rehash
-/etc/ssl/certs`, on every start and after a recreate of a running sandbox,
-before it builds the Java trust store. When the image has no `openssl` or no
-`/etc/ssl/certs`, or the script fails, fbkd logs a warning naming the sandbox
-and the reason, and the sandbox still trusts the CAs through the bundle.
+In the same step fbkd therefore writes each certificate of the two files to its
+own `/etc/ssl/certs/firebrick-<file>-<n>.pem`, after removing the ones of an
+earlier boot, and runs `openssl rehash /etc/ssl/certs`. When the image has no
+`openssl` or no `/etc/ssl/certs`, or the script fails, fbkd logs a warning
+naming the sandbox and the reason; the bundle is written before the step needs
+`openssl`, and the system bundle still holds the CAs.
 
 microsandbox has no API to turn on `trust_host_cas` for an existing sandbox, so
-one created before fbkd set it gets the host's roots on its next recreate, such
-as `fbk upgrade` or a change to its network rules.
+one created before fbkd set it gets the host's roots the next time it's
+recreated: when a change to its network settings recreates it, when `fbk
+upgrade` moves it to a new image, or after `fbk rm` and `fbk start`.
 
 ### Trusting the host's root CAs and the interception CA in Java
 
@@ -571,7 +583,7 @@ Java to a server the proxy or the interception re-signed would fail with `PKIX
 path building failed`. JDKs are usually installed with mise after the sandbox
 starts, so fbkd doesn't import the CAs into a JDK: it keeps one PKCS12 trust
 store that belongs to no JDK at `/etc/ssl/certs/java/firebrick.p12`, built from
-the system bundle, and points every JVM at it with `JAVA_TOOL_OPTIONS`:
+Firebrick's bundle, and points every JVM at it with `JAVA_TOOL_OPTIONS`:
 
 ```text
 -Djavax.net.ssl.trustStore=/etc/ssl/certs/java/firebrick.p12 -Djavax.net.ssl.trustStorePassword=changeit
@@ -600,7 +612,7 @@ sandbox, so it follows changes to the system bundle:
 
 ```sh
 openssl pkcs12 -export -nokeys -jdktrust anyExtendedKeyUsage \
-  -in /etc/ssl/certs/ca-certificates.crt -out /etc/ssl/certs/java/firebrick.p12.tmp \
+  -in /etc/firebrick/ca-certificates.crt -out /etc/ssl/certs/java/firebrick.p12.tmp \
   -passout pass:changeit
 chmod 644 /etc/ssl/certs/java/firebrick.p12.tmp
 mv -f /etc/ssl/certs/java/firebrick.p12.tmp /etc/ssl/certs/java/firebrick.p12
@@ -643,11 +655,11 @@ below is the contents of both files that exist, the interception CA first
    `/etc/firebrick/ca-certificates.crt`. When the image has a system bundle, the
    first of `/etc/ssl/certs/ca-certificates.crt`,
    `/etc/pki/tls/certs/ca-bundle.crt` and `/etc/ssl/ca-bundle.pem`, the script
-   writes it, followed by `/.msb/tls/ca.pem`, to `firebrick-ca-<n>.pem` in the
-   container's bundle directory and mounts that, so CAs the image added itself
-   keep working; otherwise it mounts the guest's
-   `/etc/ssl/certs/ca-certificates.crt`. It leaves the image's system bundle
-   alone, so a container that rebuilds it still can.
+   writes it, followed by the CA, to `firebrick-ca-<n>.pem` in the container's
+   bundle directory and mounts that, so CAs the image added itself keep working;
+   otherwise it mounts Firebrick's bundle of the VM,
+   `/etc/firebrick/ca-certificates.crt`, which holds them already. It leaves the
+   image's system bundle alone, so a container that rebuilds it still can.
 2. For each of `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
    `NODE_EXTRA_CA_CERTS`: a variable the container doesn't set points at
    Firebrick's bundle. A variable the image or `docker run -e` sets keeps its
@@ -912,8 +924,8 @@ sequenceDiagram
         end
     end
 
-    opt StartSandbox left the sandbox running and it has TLS interception
-        D->>MS: As root: build /etc/ssl/certs/java/firebrick.p12 from<br/>/etc/ssl/certs/ca-certificates.crt with openssl pkcs12, chmod 644
+    opt StartSandbox left the sandbox running and it has a network
+        D->>MS: As root: build /etc/ssl/certs/java/firebrick.p12 from<br/>/etc/firebrick/ca-certificates.crt with openssl pkcs12, chmod 644
         opt No openssl, OpenSSL older than 3.2 or no system bundle
             D->>D: Log a warning, keep the reason for java_trust_store_error
         end

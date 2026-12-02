@@ -1,13 +1,13 @@
 //! Makes the CAs a sandbox trusts beyond its image's visible to every kind of client: the
 //! host's roots, such as the CA of a corporate TLS-inspecting proxy, and microsandbox's
-//! interception CA. The guest agent only appends them to the system bundle, so fbkd also adds
-//! them one by one to the certificate directory, for clients that look certificates up by hash
-//! in `/etc/ssl/certs`, and points the variables that Python, curl and Node read at the bundle,
-//! because those clients bring their own roots otherwise.
+//! interception CA. The guest agent appends them to the system bundle, but its path differs per
+//! distribution, `update-ca-certificates` rebuilds it without them, and clients that look
+//! certificates up by hash in `/etc/ssl/certs` don't read it. So right after each boot, before
+//! anything installs tools, fbkd writes Firebrick's own bundle, the image's system bundle with
+//! the CAs appended, at [`BUNDLE_PATH`], points the variables that Python, curl and Node read
+//! at it, and adds the CAs one by one to the certificate directory.
 
-use super::{
-    ExitError, HOST_CAS_PATH, INTERCEPTION_CA_PATH, SYSTEM_BUNDLE_PATH, check_exit, has_network,
-};
+use super::{BUNDLE_PATH, ExitError, HOST_CAS_PATH, INTERCEPTION_CA_PATH, check_exit, has_network};
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -16,7 +16,8 @@ use thiserror::Error;
 /// Guest path of the certificate directory, which OpenSSL also reaches as `/usr/lib/ssl/certs`.
 const CERT_DIR: &str = "/etc/ssl/certs";
 
-/// The variables that point clients at a CA bundle instead of the roots they bring along.
+/// The variables that point clients at a CA bundle instead of, or for Node on top of, the roots
+/// they bring along.
 const BUNDLE_VARS: [&str; 4] = [
     "SSL_CERT_FILE",
     "REQUESTS_CA_BUNDLE",
@@ -25,15 +26,30 @@ const BUNDLE_VARS: [&str; 4] = [
 ];
 
 /// How long adding the CAs gets in the sandbox.
-const LINK_TIMEOUT: Duration = Duration::from_secs(30);
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Writes each certificate of the PEM files after `$1` that exist to its own
-/// `firebrick-<file>-<n>.pem` in the directory at `$1`, after removing the ones of an earlier
-/// boot, and (re)creates the directory's hash links. `openssl rehash` warns about the bundle,
-/// which holds more than one certificate, so its output is only shown on failure.
-const LINK_SCRIPT: &str = r#"set -e
-dir=$1
-shift
+/// Writes Firebrick's bundle at `$1`: the first system bundle the image has (Debian, Ubuntu and
+/// Alpine; RHEL and Fedora; SUSE) followed by the PEM files after `$2` that exist, replacing the
+/// old bundle at once. Then writes each certificate of those files to its own
+/// `firebrick-<file>-<n>.pem` in the directory at `$2`, after removing the ones of an earlier
+/// boot, and (re)creates the directory's hash links. The bundle doesn't need `openssl`, so it's
+/// written first. `openssl rehash` warns about the bundles, which hold more than one
+/// certificate, so its output is only shown on failure.
+const SCRIPT: &str = r#"set -e
+bundle=$1
+dir=$2
+shift 2
+mkdir -p "${bundle%/*}"
+: > "$bundle.tmp"
+for system in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
+  /etc/ssl/ca-bundle.pem; do
+  [ -f "$system" ] && { awk 1 "$system" >> "$bundle.tmp"; break; }
+done
+for file in "$@"; do
+  [ -f "$file" ] && awk 1 "$file" >> "$bundle.tmp"
+done
+chmod 644 "$bundle.tmp"
+mv -f "$bundle.tmp" "$bundle"
 command -v openssl >/dev/null 2>&1 || { echo "openssl is not installed" >&2; exit 1; }
 [ -d "$dir" ] || { echo "$dir doesn't exist" >&2; exit 1; }
 rm -f "$dir"/firebrick-*.pem
@@ -49,7 +65,7 @@ done
 out=$(openssl rehash "$dir" 2>&1) || { echo "$out" >&2; exit 1; }
 "#;
 
-/// Returns the variables with each of [`BUNDLE_VARS`] that isn't set pointing at the system
+/// Returns the variables with each of [`BUNDLE_VARS`] that isn't set pointing at Firebrick's
 /// bundle when the sandbox `has_network`. Without a network the variables that point at the
 /// bundle are removed, and the others are the user's, so they stay.
 pub fn with_bundle_vars(
@@ -59,8 +75,8 @@ pub fn with_bundle_vars(
     for name in BUNDLE_VARS {
         if has_network {
             env.entry(name.to_string())
-                .or_insert_with(|| SYSTEM_BUNDLE_PATH.to_string());
-        } else if env.get(name).map(String::as_str) == Some(SYSTEM_BUNDLE_PATH) {
+                .or_insert_with(|| BUNDLE_PATH.to_string());
+        } else if env.get(name).map(String::as_str) == Some(BUNDLE_PATH) {
             env.remove(name);
         }
     }
@@ -68,20 +84,20 @@ pub fn with_bundle_vars(
     env
 }
 
-/// Errors of adding the CAs in a sandbox.
+/// Errors of writing the bundle and adding the CAs to the certificate directory.
 #[derive(Error, Debug)]
 enum LinkError {
     /// Running the script in the guest failed, for example because the image has no shell.
     #[error(transparent)]
     Exec(#[from] MicrosandboxError),
     /// The script exited non-zero, with the reason on stderr.
-    #[error("the link {0}")]
+    #[error("the script {0}")]
     Exited(#[from] ExitError),
 }
 
-/// Adds the host's roots and the interception CA to [`CERT_DIR`] as root when the running
-/// sandbox has a network. A failure logs a warning: the sandbox still trusts them through the
-/// bundle.
+/// Writes Firebrick's bundle and adds the host's roots and the interception CA to [`CERT_DIR`]
+/// as root when the sandbox that just booted has a network. A failure logs a warning: the
+/// system bundle still holds the CAs.
 pub async fn apply(sb: &Sandbox) {
     if !has_network(&sb.config().spec) {
         return;
@@ -89,28 +105,29 @@ pub async fn apply(sb: &Sandbox) {
 
     if let Err(err) = link(sb).await {
         tracing::warn!(
-            "failed to add the host's root CAs and the TLS interception CA to {CERT_DIR} in \
-             sandbox {}: {err}",
+            "failed to write {BUNDLE_PATH} or add the host's root CAs and the TLS interception \
+             CA to {CERT_DIR} in sandbox {}: {err}",
             sb.name()
         );
     }
 }
 
-/// Runs the link script as root.
+/// Runs the [`SCRIPT`] as root.
 async fn link(sb: &Sandbox) -> Result<(), LinkError> {
     let output = sb
         .exec_with("sh", |exec| {
             exec.args([
                 "-c",
-                LINK_SCRIPT,
-                "add-cas-to-cert-dir",
+                SCRIPT,
+                "trust-cas",
+                BUNDLE_PATH,
                 CERT_DIR,
                 HOST_CAS_PATH,
                 INTERCEPTION_CA_PATH,
             ])
             .user("root")
             .cwd("/")
-            .timeout(LINK_TIMEOUT)
+            .timeout(SCRIPT_TIMEOUT)
         })
         .await?;
 
@@ -132,7 +149,7 @@ mod tests {
     fn bundle_vars() -> BTreeMap<String, String> {
         BUNDLE_VARS
             .iter()
-            .map(|name| (name.to_string(), SYSTEM_BUNDLE_PATH.to_string()))
+            .map(|name| (name.to_string(), BUNDLE_PATH.to_string()))
             .collect()
     }
 

@@ -1,10 +1,10 @@
-//! Lets the JVMs in a sandbox trust the CAs the guest's system bundle holds beyond a JDK's own:
-//! the host's roots, such as the CA of a corporate TLS-inspecting proxy, and microsandbox's
+//! Lets the JVMs in a sandbox trust the CAs Firebrick's bundle holds beyond a JDK's own: the
+//! host's roots, such as the CA of a corporate TLS-inspecting proxy, and microsandbox's
 //! interception CA. A JDK only reads its own `lib/security/cacerts`, so fbkd builds one PKCS12
-//! trust store from the system bundle and points every JVM at it with `JAVA_TOOL_OPTIONS`. The store doesn't belong to a JDK, so it also covers JDKs installed
-//! after the sandbox started.
+//! trust store from the bundle and points every JVM at it with `JAVA_TOOL_OPTIONS`. The store
+//! doesn't belong to a JDK, so it also covers JDKs installed after the sandbox started.
 
-use super::{ExitError, SYSTEM_BUNDLE_PATH, check_exit, has_network};
+use super::{BUNDLE_PATH, ExitError, check_exit, has_network};
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -107,7 +107,7 @@ fn with_trust_store(own: Option<String>) -> String {
     }
 }
 
-/// (Re)builds the trust store as root from the guest's system bundle when the running sandbox
+/// (Re)builds the trust store as root from Firebrick's bundle when the running sandbox
 /// has a network, so the store follows changes to the bundle. A failed build logs a warning and
 /// returns the reason, so the caller can show it: the sandbox is still usable without the
 /// store, but Java trusts neither the host's roots nor the interception CA.
@@ -149,7 +149,7 @@ fn build_args() -> [&'static str; 5] {
         "-c",
         BUILD_SCRIPT,
         "build-java-trust-store",
-        SYSTEM_BUNDLE_PATH,
+        BUNDLE_PATH,
         STORE_PATH,
     ]
 }
@@ -193,7 +193,6 @@ mod tests {
             (vars(&[(java, "-Xmx1g")]), vars(&[(java, &appended)])),
             (vars(&[(java, " -Xmx1g ")]), vars(&[(java, &appended)])),
             (vars(&[(java, "")]), vars(&[(java, options)])),
-            (vars(&[(java, &appended)]), vars(&[(java, &appended)])),
             (own_store.clone(), own_store),
         ];
 

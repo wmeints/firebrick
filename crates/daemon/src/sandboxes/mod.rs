@@ -17,7 +17,6 @@ use crate::guest::clipboard::{self, Clipboards, HostClipboard};
 use crate::guest::netlog::{NetLogs, Record};
 use crate::guest::open::{Opener, Relays};
 use crate::host_config;
-use crate::sandboxes::provision::cert_dir;
 use crate::sandboxes::provision::dns;
 use crate::sandboxes::provision::env;
 use crate::sandboxes::provision::git::{self, GitIdentity};
@@ -25,6 +24,7 @@ use crate::sandboxes::provision::java;
 use crate::sandboxes::provision::mise::{self, MiseError, MiseUpdate};
 use crate::sandboxes::provision::network;
 use crate::sandboxes::provision::pull::PullUpdate;
+use crate::sandboxes::provision::trusted_cas;
 use crate::secrets::SecretStore;
 use crate::ssh;
 use firebrick_spec::{MountSpec, NetworkSpec, PortMapping};
@@ -138,8 +138,7 @@ pub struct Started {
     pub env_pending_restart: bool,
     /// Why the root disk of an existing sandbox didn't get the requested size, if it didn't.
     pub root_disk: Option<RootDiskNotice>,
-    /// Why fbkd couldn't build the Java trust store of a sandbox with TLS interception, if it
-    /// couldn't.
+    /// Why fbkd couldn't build the Java trust store of a sandbox with a network, if it couldn't.
     pub java_trust_store_error: Option<String>,
 }
 
@@ -653,16 +652,15 @@ impl SandboxManager {
         }
     }
     /// Connects to the sandbox a start request left running, starts its URL relay unless it has
-    /// one, gives it the request's git identity, adds the interception CA to its certificate
-    /// directory and builds its Java trust store, logging a warning when it can't connect.
-    /// Returns why the trust store couldn't be built.
+    /// one, gives it the request's git identity and builds its Java trust store, logging a
+    /// warning when it can't connect. Returns why the trust store couldn't be built.
     async fn set_up_running(&self, request: StartSandbox<'_>) -> Result<(), java::BuildError> {
         let sb = match connect(request.name).await {
             Ok(sb) => sb,
             Err(err) => {
                 tracing::warn!(
-                    "failed to start the URL relay, set the git identity, link the TLS \
-                     interception CA and build the Java trust store of sandbox {}: {err}",
+                    "failed to start the URL relay, set the git identity and build the Java \
+                     trust store of sandbox {}: {err}",
                     request.name
                 );
                 return Ok(());
@@ -676,7 +674,6 @@ impl SandboxManager {
             git::apply(&sb, identity).await;
         }
 
-        cert_dir::apply(&sb).await;
         java::apply(&sb).await
     }
     /// Creates a sandbox, then installs its workspace's mise tools when the request enables
@@ -692,6 +689,7 @@ impl SandboxManager {
                 on_progress(StartProgress::Pull(update))
             })
             .await?;
+        trusted_cas::apply(&sb).await;
 
         if request.mise {
             install_mise_tools(&sb, &guest_path, mise_progress(&mut on_progress)).await?;
@@ -799,6 +797,7 @@ async fn start_existing_sandbox(
     };
 
     tracing::info!("started sandbox {}", request.name);
+    trusted_cas::apply(&started).await;
     install_tools_of_existing(sb, &started, on_mise).await?;
 
     Ok(Pending {

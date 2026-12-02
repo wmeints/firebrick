@@ -623,12 +623,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_enabled_network_ships_the_host_roots_into_the_guest() {
-        let enforced = config_with(&enforced(&["example.com"], &[]), &[]).await;
-        let open = config_with(&NetworkSpec::default(), &[]).await;
+    async fn only_an_enabled_network_ships_the_host_roots_into_the_guest() {
+        let secret = Secret::new("GH_TOKEN".to_string(), "abc".to_string(), vec![]).unwrap();
+        let cases = [
+            (enforced(&["example.com"], &[]), vec![], true),
+            (NetworkSpec::default(), vec![], true),
+            (NetworkSpec::default(), vec![secret.clone()], true),
+            (disabled(NetworkSpec::default()), vec![], false),
+            (disabled(NetworkSpec::default()), vec![secret], false),
+        ];
 
-        assert!(enforced.spec.network.trust_host_cas);
-        assert!(open.spec.network.trust_host_cas);
+        let shipped = ships_host_roots(&cases).await;
+        let expected: Vec<bool> = cases.iter().map(|(_, _, expected)| *expected).collect();
+        assert_eq!(shipped, expected);
+    }
+
+    /// Returns whether microsandbox ships the host's roots into a sandbox with each network and
+    /// secrets.
+    async fn ships_host_roots(cases: &[(NetworkSpec, Vec<Secret>, bool)]) -> Vec<bool> {
+        let mut shipped = vec![];
+        for (network, secrets, _) in cases {
+            shipped.push(host_roots_of(network, secrets).await);
+        }
+        shipped
+    }
+
+    /// Whether microsandbox ships the host's roots into a sandbox with the network and secrets.
+    async fn host_roots_of(network: &NetworkSpec, secrets: &[Secret]) -> bool {
+        config_with(network, secrets)
+            .await
+            .spec
+            .network
+            .trust_host_cas
     }
 
     #[cfg(not(windows))]
