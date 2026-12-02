@@ -64,7 +64,7 @@ The daemon builds the policy in its `network` module with the
   whose JDKs only read their own `cacerts`, is the exception: fbkd builds a
   PKCS12 trust store from the system bundle on every start and points every JVM
   at it with `JAVA_TOOL_OPTIONS` (see
-  [Trusting the interception CA in Java](../06-runtime-view.md#trusting-the-interception-ca-in-java)).
+  [Trusting the host's root CAs and the interception CA in Java](../06-runtime-view.md#trusting-the-hosts-root-cas-and-the-interception-ca-in-java)).
   QUIC (UDP/443) is dropped and clients fall back to TCP.
 - A secret's allowed hosts don't open the network: with enforcement on, they
   must also be allowed by the network policy.

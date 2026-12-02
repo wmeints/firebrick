@@ -8,8 +8,8 @@ use crate::forward::{self};
 use crate::guest::clipboard::{self, Clipboards};
 use crate::guest::netlog::NetLogs;
 use crate::sandboxes::provision::env;
-use crate::sandboxes::provision::java;
 use crate::sandboxes::provision::mise::{self};
+use crate::sandboxes::provision::{self};
 use crate::ssh;
 use firebrick_spec::{MountSpec, VolumesSpec};
 use microsandbox::sandbox::{
@@ -99,10 +99,11 @@ impl SandboxSettings {
         })
     }
 
-    /// Returns the settings with the Java trust store options in `JAVA_TOOL_OPTIONS` when the
-    /// sandbox `intercepts` TLS, and without them otherwise.
-    pub(super) fn with_java_trust_store(mut self, intercepts: bool) -> Self {
-        self.env = java::with_tool_options(std::mem::take(&mut self.env), intercepts);
+    /// Returns the settings with the variables that let its clients trust the CAs beyond the
+    /// image's when the sandbox `has_network`, and without them otherwise; see
+    /// [`provision::with_trust_env`].
+    pub(super) fn with_trust_env(mut self, has_network: bool) -> Self {
+        self.env = provision::with_trust_env(std::mem::take(&mut self.env), has_network);
         self
     }
 

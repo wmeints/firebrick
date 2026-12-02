@@ -69,14 +69,16 @@ and trust boundaries these risks belong to.
   non-HTTP traffic get a reset or a close. Strict mode blocks protocols other
   than HTTP(S) on ports 80 and 443, such as SSH, to hosts allowed only by a
   domain rule; they need an IP or CIDR rule. TLS interception breaks clients
-  that pin certificates or bring their own CA store. Java trusts the CA through
-  a trust store that fbkd builds with `openssl pkcs12 -jdktrust` and
-  `JAVA_TOOL_OPTIONS`; in an image without OpenSSL 3.2 or newer the build fails
-  with a warning from `fbk start` and Java fails, and a JVM started with its own
-  `javax.net.ssl.trustStore` still does. A `JAVA_TOOL_OPTIONS` that the image
-  sets is hidden by the one fbkd sets. microsandbox has no API for denied
-  connections; the network log records the attempts the guest makes, but not
-  which ones the policy denied
+  that pin certificates or bring their own CA store. Java trusts the CA and the
+  host's root CAs through a trust store that fbkd builds with `openssl pkcs12
+  -jdktrust` and `JAVA_TOOL_OPTIONS` in every sandbox with a network; in an
+  image without OpenSSL 3.2 or newer the build fails with a warning from `fbk
+  start` and Java fails, also without TLS interception, and a JVM started with
+  its own `javax.net.ssl.trustStore` still does. A `JAVA_TOOL_OPTIONS` that the
+  image sets is hidden by the one fbkd sets
+  ([ADR 0069](decisions/0069-trust-the-hosts-root-cas-in-every-sandbox.md)).
+  microsandbox has no API for denied connections; the network log records the
+  attempts the guest makes, but not which ones the policy denied
   ([ADR 0018](decisions/0018-enforce-egress-with-microsandboxs-network-policy.md)).
 - **DNS reaches any server:** to work around microsandbox reading the host's DNS
   servers only at VM start, every sandbox's policy allows UDP and TCP port 53 to

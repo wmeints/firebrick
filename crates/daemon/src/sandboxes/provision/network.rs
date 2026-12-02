@@ -209,9 +209,12 @@ async fn add_with_roots(
     network: &NetworkSpec,
     roots: Option<&Path>,
 ) -> Result<SandboxBuilder, MicrosandboxError> {
+    // The host's roots let the guest reach servers behind a TLS-inspecting proxy on the host
+    // network, such as Zscaler, without TLS interception.
     let builder = with_proxy(builder, network.proxy.as_ref())
         .await?
-        .label(dns::LABEL, dns::FOLLOWS_HOST);
+        .label(dns::LABEL, dns::FOLLOWS_HOST)
+        .network(|n| n.trust_host_cas(true));
 
     if !network.enforce {
         let builder = builder.network(|n| n.policy(open_policy()));
@@ -617,6 +620,15 @@ mod tests {
 
         assert!(tls.enabled);
         assert_eq!(tls.upstream_ca_cert, [roots]);
+    }
+
+    #[tokio::test]
+    async fn every_enabled_network_ships_the_host_roots_into_the_guest() {
+        let enforced = config_with(&enforced(&["example.com"], &[]), &[]).await;
+        let open = config_with(&NetworkSpec::default(), &[]).await;
+
+        assert!(enforced.spec.network.trust_host_cas);
+        assert!(open.spec.network.trust_host_cas);
     }
 
     #[cfg(not(windows))]

@@ -270,9 +270,7 @@ impl SandboxManager {
         let secrets = self
             .load_secrets_for(&settings.name)
             .map_err(|err| err.to_string())?;
-        let settings = settings
-            .clone()
-            .with_java_trust_store(java::will_intercept(network, &secrets));
+        let settings = settings.clone().with_trust_env(network.is_enabled());
 
         // A snapshot has no image to pull, and a new image was pulled before, so there's no
         // progress to report.

@@ -716,7 +716,7 @@ impl SandboxManager {
         let secrets = self.load_secrets_for(request.name)?;
 
         let mut settings = new_sandbox_settings(request, &guest_path, &hostname, resources)
-            .with_java_trust_store(java::will_intercept(request.network, &secrets));
+            .with_trust_env(request.network.is_enabled());
         settings.mounts.extend(dotfiles);
         let builder = settings.image_builder(
             &self.netlogs,
@@ -888,8 +888,8 @@ async fn sync_env(
 }
 
 /// Returns the environment variables the sandbox gets from a request with the variables: the
-/// requested ones, or the stored ones when the request has none, with the Java trust store
-/// options when the sandbox has TLS interception.
+/// requested ones, or the stored ones when the request has none, with the variables that let
+/// its clients trust the CAs beyond the image's when the sandbox has a network.
 fn wanted_env(
     sb: &SandboxHandle,
     requested: Option<&BTreeMap<String, String>>,
@@ -897,7 +897,10 @@ fn wanted_env(
     let spec = sb.config()?.spec;
     let env = requested.cloned().unwrap_or_else(|| env::stored(&spec));
 
-    Ok(java::with_tool_options(env, provision::intercepts(&spec)))
+    Ok(provision::with_trust_env(
+        env,
+        provision::has_network(&spec),
+    ))
 }
 
 /// Whether the sandbox installs its workspace's mise tools on start.

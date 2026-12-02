@@ -1,12 +1,10 @@
-//! Lets the JVMs in a sandbox with TLS interception trust microsandbox's interception CA. A JDK
-//! only reads its own `lib/security/cacerts`, which doesn't hold the CA, so fbkd builds one
-//! PKCS12 trust store from the guest's system bundle, which does, and points every JVM at it
-//! with `JAVA_TOOL_OPTIONS`. The store doesn't belong to a JDK, so it also covers JDKs installed
+//! Lets the JVMs in a sandbox trust the CAs the guest's system bundle holds beyond a JDK's own:
+//! the host's roots, such as the CA of a corporate TLS-inspecting proxy, and microsandbox's
+//! interception CA. A JDK only reads its own `lib/security/cacerts`, so fbkd builds one PKCS12
+//! trust store from the system bundle and points every JVM at it with `JAVA_TOOL_OPTIONS`. The store doesn't belong to a JDK, so it also covers JDKs installed
 //! after the sandbox started.
 
-use super::{ExitError, check_exit, intercepts};
-use crate::secrets::Secret;
-use firebrick_spec::NetworkSpec;
+use super::{ExitError, SYSTEM_BUNDLE_PATH, check_exit, has_network};
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -17,9 +15,6 @@ pub const TOOL_OPTIONS_VAR: &str = "JAVA_TOOL_OPTIONS";
 
 /// Guest path of the trust store.
 pub const STORE_PATH: &str = "/etc/ssl/certs/java/firebrick.p12";
-
-/// Guest path of the system bundle, which holds the interception CA.
-const SYSTEM_BUNDLE_PATH: &str = "/etc/ssl/certs/ca-certificates.crt";
 
 /// The options that point a JVM at the trust store. The store holds only public CA
 /// certificates, so its password protects nothing secret.
@@ -62,24 +57,19 @@ pub enum BuildError {
     Exited(#[from] ExitError),
 }
 
-/// Whether a sandbox created with the network settings and secrets gets TLS interception: an
-/// enforced network policy or at least one secret turns it on.
-pub fn will_intercept(network: &NetworkSpec, secrets: &[Secret]) -> bool {
-    (network.is_enabled() && network.enforce) || !secrets.is_empty()
-}
-
 /// Returns the variables with [`TRUST_STORE_OPTIONS`] at the end of `JAVA_TOOL_OPTIONS` when
-/// `intercepts`, after the options the variables already have, and without them otherwise. A
-/// value that already sets its own trust store is left alone, so the user's store wins. The
-/// options are removed first, so this can be applied again to the variables it returned.
+/// the sandbox `has_network`, after the options the variables already have, and without them
+/// otherwise. A value that already sets its own trust store is left alone, so the user's store
+/// wins. The options are removed first, so this can be applied again to the variables it
+/// returned.
 pub fn with_tool_options(
     mut env: BTreeMap<String, String>,
-    intercepts: bool,
+    has_network: bool,
 ) -> BTreeMap<String, String> {
     let own = env
         .remove(TOOL_OPTIONS_VAR)
         .and_then(|value| without_trust_store(&value));
-    let value = if intercepts {
+    let value = if has_network {
         Some(with_trust_store(own))
     } else {
         own
@@ -118,11 +108,11 @@ fn with_trust_store(own: Option<String>) -> String {
 }
 
 /// (Re)builds the trust store as root from the guest's system bundle when the running sandbox
-/// has TLS interception, so the store follows changes to the bundle. A failed build logs a
-/// warning and returns the reason, so the caller can show it: the sandbox is still usable
-/// without the store, but Java doesn't trust the interception CA.
+/// has a network, so the store follows changes to the bundle. A failed build logs a warning and
+/// returns the reason, so the caller can show it: the sandbox is still usable without the
+/// store, but Java trusts neither the host's roots nor the interception CA.
 pub async fn apply(sb: &Sandbox) -> Result<(), BuildError> {
-    if !intercepts(&sb.config().spec) {
+    if !has_network(&sb.config().spec) {
         return Ok(());
     }
 
@@ -131,7 +121,7 @@ pub async fn apply(sb: &Sandbox) -> Result<(), BuildError> {
     if let Err(err) = &result {
         tracing::warn!(
             "failed to build the Java trust store {STORE_PATH} in sandbox {}, so Java doesn't \
-             trust the TLS interception CA: {err}",
+             trust the host's root CAs or the TLS interception CA: {err}",
             sb.name()
         );
     }
@@ -167,9 +157,6 @@ fn build_args() -> [&'static str; 5] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandboxes::provision::network;
-    use firebrick_spec::NetworkRule;
-    use microsandbox::sandbox::SandboxSpec;
 
     fn vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
@@ -178,35 +165,23 @@ mod tests {
             .collect()
     }
 
-    fn secret() -> Secret {
-        Secret::new("GH_TOKEN".to_string(), "token".to_string(), vec![]).unwrap()
-    }
-
-    fn enforced() -> NetworkSpec {
-        NetworkSpec {
-            enforce: true,
-            allow: vec![NetworkRule::Domain("example.com".to_string())],
-            ..NetworkSpec::default()
-        }
-    }
-
     /// Environment variables by name.
     type Env = BTreeMap<String, String>;
 
     /// Checks that `with_tool_options` turns each environment into the expected one, and leaves
     /// the result unchanged when it's applied again.
-    fn assert_tool_options(cases: &[(Env, Env)], intercept: bool) {
+    fn assert_tool_options(cases: &[(Env, Env)], has_network: bool) {
         for (env, expected) in cases {
-            let once = with_tool_options(env.clone(), intercept);
-            let twice = with_tool_options(once.clone(), intercept);
+            let once = with_tool_options(env.clone(), has_network);
+            let twice = with_tool_options(once.clone(), has_network);
 
-            assert_eq!(&once, expected, "{env:?}, intercepting: {intercept}");
-            assert_eq!(&twice, expected, "{env:?} twice, intercepting: {intercept}");
+            assert_eq!(&once, expected, "{env:?}, network: {has_network}");
+            assert_eq!(&twice, expected, "{env:?} twice, network: {has_network}");
         }
     }
 
     #[test]
-    fn with_tool_options_adds_the_options_once_when_intercepting() {
+    fn with_tool_options_adds_the_options_once_with_a_network() {
         let (java, options) = (TOOL_OPTIONS_VAR, TRUST_STORE_OPTIONS);
         let appended = format!("-Xmx1g {options}");
         let own_store = vars(&[(java, "-Djavax.net.ssl.trustStore=/opt/my.p12")]);
@@ -218,6 +193,7 @@ mod tests {
             (vars(&[(java, "-Xmx1g")]), vars(&[(java, &appended)])),
             (vars(&[(java, " -Xmx1g ")]), vars(&[(java, &appended)])),
             (vars(&[(java, "")]), vars(&[(java, options)])),
+            (vars(&[(java, &appended)]), vars(&[(java, &appended)])),
             (own_store.clone(), own_store),
         ];
 
@@ -225,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn with_tool_options_removes_only_its_options_without_interception() {
+    fn with_tool_options_removes_only_its_options_without_a_network() {
         let (java, options) = (TOOL_OPTIONS_VAR, TRUST_STORE_OPTIONS);
         let users = vars(&[(java, "-Xmx1g"), ("PORT", "3000")]);
         let cases = [
@@ -240,51 +216,5 @@ mod tests {
         ];
 
         assert_tool_options(&cases, false);
-    }
-
-    #[tokio::test]
-    async fn will_intercept_matches_the_tls_setting_microsandbox_creates() {
-        let disabled = NetworkSpec {
-            enabled: Some(false),
-            ..enforced()
-        };
-        let cases = [
-            (NetworkSpec::default(), vec![]),
-            (NetworkSpec::default(), vec![secret()]),
-            (enforced(), vec![]),
-            (enforced(), vec![secret()]),
-            (disabled.clone(), vec![]),
-            (disabled, vec![secret()]),
-        ];
-
-        let wanted: Vec<_> = cases
-            .iter()
-            .map(|(network, secrets)| will_intercept(network, secrets))
-            .collect();
-
-        assert_eq!(wanted, created_intercepts(&cases).await);
-        assert_eq!(wanted, [false, true, true, true, false, true]);
-    }
-
-    /// Returns whether microsandbox creates each sandbox with the network and secrets with TLS
-    /// interception.
-    async fn created_intercepts(cases: &[(NetworkSpec, Vec<Secret>)]) -> Vec<bool> {
-        let mut created = vec![];
-        for (network, secrets) in cases {
-            created.push(intercepts(&built_spec(network, secrets).await));
-        }
-        created
-    }
-
-    /// Returns the spec microsandbox would create a sandbox with the network and secrets with.
-    async fn built_spec(network: &NetworkSpec, secrets: &[Secret]) -> SandboxSpec {
-        let builder = Sandbox::builder("java-test").image("ubuntu:26.04");
-        let builder = network::add_to_builder(builder, network).await.unwrap();
-
-        crate::secrets::add_to_builder(builder, secrets)
-            .build()
-            .await
-            .unwrap()
-            .spec
     }
 }

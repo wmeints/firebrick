@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Stands in for runc as Docker's default runtime, so containers trust the TLS interception CA.
+"""Stands in for runc as Docker's default runtime, so containers trust the CAs the sandbox does.
 
-In a sandbox with TLS interception, microsandbox writes its CA to /.msb/tls/ca.pem and adds it
-to the guest's system bundle, but a container has its own files and environment, so every HTTPS
-request in it would fail the certificate check. Docker runs containers through this script as
-its default runtime, and BuildKit runs `docker build` steps through it as the `runc` on dockerd's
-PATH. On `create` and `run`, while /.msb/tls/ca.pem exists, this edits the container's
-config.json before it runs runc with the same arguments:
+microsandbox writes the host's root CAs to /.msb/tls/host-cas.pem, which covers the CA of a
+TLS-inspecting proxy on the host network, such as Zscaler, and in a sandbox with TLS
+interception its own CA to /.msb/tls/ca.pem, and adds them to the guest's system bundle. A
+container has its own files and environment, so every HTTPS request in it would fail the
+certificate check. Docker runs containers through this script as its default runtime, and
+BuildKit runs `docker build` steps through it as the `runc` on dockerd's PATH. On `create` and
+`run`, while either file exists, this edits the container's config.json before it runs runc
+with the same arguments; "the CAs" below are the contents of the files that exist:
 
 - It mounts a bundle read-only at /etc/firebrick/ca-certificates.crt: the image's own system
-  bundle with the CA appended, or the guest's system bundle when the image has none. It points
+  bundle with the CAs appended, or the guest's system bundle when the image has none. It points
   SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE and NODE_EXTRA_CA_CERTS at it when the
   container doesn't set them.
 - A CA variable the image or `docker run -e` sets keeps its value, and a copy of the file it
-  names, from the image or from a mount, with the CA appended is mounted read-only over that
+  names, from the image or from a mount, with the CAs appended is mounted read-only over that
   file. When the container has no such file, the variable points at /etc/firebrick instead.
 - It mounts the Java trust store fbkd builds, when it exists, at /etc/firebrick/firebrick.p12
   and adds it to JAVA_TOOL_OPTIONS, unless that sets a store of its own.
@@ -21,7 +23,7 @@ config.json before it runs runc with the same arguments:
 A foreground `run`, which BuildKit uses for build steps, runs runc as a child and then removes
 the empty files and directories runc created to mount at, so they don't end up in the image. A
 failed edit is reported on stderr, which ends up in /var/log/dockerd.log or the build output,
-and the container starts without the CA (ADR 0068).
+and the container starts without the CAs (ADR 0068).
 """
 
 import json
@@ -31,7 +33,8 @@ import subprocess
 import sys
 
 RUNC = "/usr/bin/runc"
-CA = "/.msb/tls/ca.pem"
+# The interception CA and the host's root CAs, in the order they are appended.
+CAS = ("/.msb/tls/ca.pem", "/.msb/tls/host-cas.pem")
 BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 STORE = "/etc/ssl/certs/java/firebrick.p12"
 CONTAINER_BUNDLE = "/etc/firebrick/ca-certificates.crt"
@@ -163,15 +166,14 @@ def vm_file(config, rootfs, path):
 
 
 class Merger:
-    """Writes copies of the container's bundles with the CA appended into the bundle directory
+    """Writes copies of the container's bundles with the CAs appended into the bundle directory
     and mounts them, each file once."""
 
     def __init__(self, config, bundle):
         self.config = config
         self.bundle = bundle
         self.rootfs = os.path.join(bundle, config.get("root", {}).get("path", "rootfs"))
-        with open(CA, "rb") as file:
-            self.ca = file.read()
+        self.ca = b"".join(read_ca(path) for path in CAS if os.path.isfile(path))
         self.merged = set()
         self.mounts = []
 
@@ -197,8 +199,15 @@ class Merger:
         return True
 
 
+def read_ca(path):
+    """Returns the PEM file's contents, ending in a newline so the next file starts a line."""
+    with open(path, "rb") as file:
+        contents = file.read()
+    return contents if contents.endswith(b"\n") or not contents else contents + b"\n"
+
+
 def trust_ca(config, bundle):
-    """Adds the mounts and variables that let the container trust the interception CA, and
+    """Adds the mounts and variables that let the container trust the CAs, and
     returns the paths runc creates in the root filesystem to mount them at."""
     config.setdefault("mounts", [])
     env = config.setdefault("process", {}).setdefault("env", [])
@@ -269,13 +278,13 @@ def main():
     args = sys.argv[1:]
     command = command_of(args)
     stubs = []
-    if command is not None and os.path.isfile(CA) and os.path.isfile(BUNDLE):
+    if command is not None and any(map(os.path.isfile, CAS)) and os.path.isfile(BUNDLE):
         # Whatever goes wrong, the container starts as it would without the wrapper.
         try:
             stubs = edit(bundle_dir(command[1]))
         except Exception as err:
-            print(f"firebrick-runc: the container doesn't trust the TLS interception CA: {err}",
-                  file=sys.stderr)
+            print(f"firebrick-runc: the container doesn't trust the host's root CAs and the TLS "
+                  f"interception CA: {err}", file=sys.stderr)
     # BuildKit runs each `docker build` step with a foreground `runc run` and saves the root
     # filesystem as the step's layer after it returns, so the stubs go before that.
     if stubs and command[0] == "run" and not {"-d", "--detach"} & set(command[1]):
