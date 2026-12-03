@@ -6093,10 +6093,11 @@ const RUNC_WRAPPER: &[u8] = include_bytes!("../../../image/firebrick-runc");
 /// `$1` as a container's `config.json` and runs the wrapper with the runc command `$2` on it.
 /// The container's root filesystem has its own CA bundle at `/cacert.pem`, an absolute symlink
 /// to it at `/link.pem`, and a relative symlink at `/escape.pem` that climbs to `/etc/hostname`,
-/// which only the VM has; with the `system` flag in `$3` it also has a system bundle. A volume
-/// with a CA bundle sits at `/tmp/volume`. The Java trust store exists unless `$3` has the
-/// `nostore` flag. Like the real runc, the fake creates the mount points in `/etc/firebrick` on
-/// `run`, and then it exits with 3. Prints the arguments runc got and its exit code unless it's
+/// which only the VM has; with the `system` flag in `$3` it also has a system bundle in
+/// `/etc/ssl/certs`, and with the `pki` flag `/etc/ssl/certs` is a symlink to an empty
+/// `/etc/pki/tls/certs`, as on Fedora. A volume with a CA bundle sits at `/tmp/volume`. The Java
+/// trust store exists unless `$3` has the `nostore` flag. Like the real runc, the fake creates
+/// the mount points in `/etc/firebrick` and `/etc/ssl/certs` on `run`, and then it exits with 3. Prints the arguments runc got and its exit code unless it's
 /// 0, then the container's variables and mounts, or the file itself when it isn't JSON
 /// anymore, what each merged bundle holds before the CAs, and `stubs left` when the mount
 /// points are still there.
@@ -6111,6 +6112,7 @@ case " $* " in
     mkdir -p /tmp/bundle/rootfs/etc/firebrick
     : > /tmp/bundle/rootfs/etc/firebrick/ca-certificates.crt
     : > /tmp/bundle/rootfs/etc/firebrick/firebrick.p12
+    [ ! -d /tmp/bundle/rootfs/etc/ssl/certs ] || : > /tmp/bundle/rootfs/etc/ssl/certs/firebrick-cas.pem
     exit 3 ;;
 esac
 RUNC
@@ -6130,6 +6132,11 @@ case " $3 " in
   *" system "*)
     mkdir -p /tmp/bundle/rootfs/etc/ssl/certs
     printf 'SYSTEM CA' > /tmp/bundle/rootfs/etc/ssl/certs/ca-certificates.crt ;;
+esac
+case " $3 " in
+  *" pki "*)
+    mkdir -p /tmp/bundle/rootfs/etc/ssl /tmp/bundle/rootfs/etc/pki/tls/certs
+    ln -s ../pki/tls/certs /tmp/bundle/rootfs/etc/ssl/certs ;;
 esac
 printf '%s' "$1" > /tmp/bundle/config.json
 code=0
@@ -6175,7 +6182,8 @@ for mount in config.get("mounts", []):
     if mount["source"].startswith("/tmp/bundle/"):
         print("merged:", own_part(open(mount["source"]).read()))
 PY
-[ ! -e /tmp/bundle/rootfs/etc/firebrick ] || echo "stubs left"
+[ ! -e /tmp/bundle/rootfs/etc/firebrick ] && [ ! -e /tmp/bundle/rootfs/etc/ssl/certs/firebrick-cas.pem ] ||
+  echo "stubs left"
 "#;
 
 /// A container's config with its own `JAVA_TOOL_OPTIONS`, `CURL_CA_BUNDLE` and `SSL_CERT_FILE`
@@ -6190,6 +6198,10 @@ const OWN_STORE_CONFIG: &str = r#"{"root":{"path":"rootfs"},"process":{"env":["J
 /// bundle in it, `CURL_CA_BUNDLE` naming a file the volume doesn't have, a
 /// `REQUESTS_CA_BUNDLE` without a value, and no `JAVA_TOOL_OPTIONS`.
 const VOLUME_CONFIG: &str = r#"{"root":{"path":"rootfs"},"process":{"env":["SSL_CERT_FILE=/certs/ca.pem","CURL_CA_BUNDLE=/certs/missing.pem","REQUESTS_CA_BUNDLE"]},"mounts":[{"destination":"/certs","type":"bind","source":"/tmp/volume","options":["rbind"]}]}"#;
+
+/// A container's config with `/tmp/volume` mounted over its certificate directory and no
+/// variables.
+const CERT_DIR_MOUNT_CONFIG: &str = r#"{"root":{"path":"rootfs"},"process":{"env":[]},"mounts":[{"destination":"/etc/ssl/certs","type":"bind","source":"/tmp/volume","options":["rbind"]}]}"#;
 
 /// The trust store options the wrapper adds to a container's `JAVA_TOOL_OPTIONS`.
 const CONTAINER_STORE_OPTIONS: &str = "-Djavax.net.ssl.trustStore=/etc/firebrick/firebrick.p12 \
@@ -6289,6 +6301,10 @@ fn trusting_container(args: &str) -> Vec<String> {
         "merged: SYSTEM CA".to_string(),
         format!("/tmp/bundle/firebrick-ca-1.pem /cacert.pem {options}"),
         "merged: IMAGE CA".to_string(),
+        // Programs that ignore the variables, such as containerd that systemd starts in a kind
+        // node, find the CAs in the certificate directory, where Go loads every file.
+        format!("/tmp/bundle/firebrick-cas.pem /etc/ssl/certs/firebrick-cas.pem {options}"),
+        "merged:".to_string(),
         format!("/etc/ssl/certs/java/firebrick.p12 /etc/firebrick/firebrick.p12 {options}"),
     ]
 }
@@ -6299,11 +6315,12 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
     let cases = [
         (CONTAINER_CONFIG, CREATE, "system"),
         ("not json", CREATE, ""),
-        (OWN_STORE_CONFIG, "create -b=/tmp/bundle", ""),
+        (OWN_STORE_CONFIG, "create -b=/tmp/bundle", "pki"),
         (VOLUME_CONFIG, "create -b /tmp/bundle", "nostore"),
         (CONTAINER_CONFIG, "start --bundle /tmp/bundle", ""),
         (CONTAINER_CONFIG, "run --bundle /tmp/bundle", "system"),
         (CONTAINER_CONFIG, "run -d --bundle /tmp/bundle", "system"),
+        (CERT_DIR_MOUNT_CONFIG, CREATE, "system nostore"),
     ];
     let outputs = runc_create(name, allow_policy(true, &["example.com"]), &cases).await;
 
@@ -6324,8 +6341,9 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
         "{}",
         outputs[1].1
     );
-    // Without a system bundle in the image, Firebrick's bundle is the guest's, and a trust store
-    // of the container's own wins.
+    // Without a system bundle in the image, Firebrick's bundle is the guest's, a trust store of
+    // the container's own wins, and the CAs go in the directory a symlinked certificate
+    // directory points at.
     let own_store = [
         runc_args("create -b=/tmp/bundle"),
         "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/own.p12".to_string(),
@@ -6334,6 +6352,8 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
         format!("CURL_CA_BUNDLE={bundle}"),
         format!("NODE_EXTRA_CA_CERTS={bundle}"),
         guest_bundle.clone(),
+        format!("/tmp/bundle/firebrick-cas.pem /etc/pki/tls/certs/firebrick-cas.pem {options}"),
+        "merged:".to_string(),
         store,
     ];
     assert_eq!(lines_of(&outputs[2].0), own_store);
@@ -6362,6 +6382,18 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
     assert_eq!(lines_of(&outputs[5].0), ran);
     // A detached container still uses them.
     assert_eq!(lines_of(&outputs[6].0).last(), Some(&"stubs left"));
+    // A certificate directory in a mount gets no CAs, so runc doesn't create a file in the
+    // mount's source.
+    let mounted_dir = [
+        runc_args(CREATE),
+        format!("SSL_CERT_FILE={bundle}"),
+        format!("REQUESTS_CA_BUNDLE={bundle}"),
+        format!("CURL_CA_BUNDLE={bundle}"),
+        format!("NODE_EXTRA_CA_CERTS={bundle}"),
+        "/tmp/volume /etc/ssl/certs rbind".to_string(),
+        format!("{bundle} {bundle} {options}"),
+    ];
+    assert_eq!(lines_of(&outputs[7].0), mounted_dir);
 }
 
 #[tokio::test]

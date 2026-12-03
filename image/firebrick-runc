@@ -18,6 +18,10 @@ with the same arguments; "the CAs" below are the contents of the files that exis
 - A CA variable the image or `docker run -e` sets keeps its value, and a copy of the file it
   names, from the image or from a mount, with the CAs appended is mounted read-only over that
   file. When the container has no such file, the variable points at /etc/firebrick instead.
+- It mounts the CAs read-only as firebrick-cas.pem in the image's certificate directory,
+  /etc/ssl/certs or /etc/pki/tls/certs, unless a mount covers it. Go loads every file there,
+  so programs that never see the variables trust the CAs too, such as containerd, which
+  systemd starts without them in a kind node.
 - It mounts the Java trust store fbkd builds, when it exists, at /etc/firebrick/firebrick.p12
   and adds it to JAVA_TOOL_OPTIONS, unless that sets a store of its own.
 
@@ -47,6 +51,9 @@ SYSTEM_BUNDLES = (
     "/etc/pki/tls/certs/ca-bundle.crt",
     "/etc/ssl/ca-bundle.pem",
 )
+# Where Go, besides the system bundle, loads every file as CAs, whatever the variables say.
+CERT_DIRS = ("/etc/ssl/certs", "/etc/pki/tls/certs")
+CERT_DIR_FILE = "firebrick-cas.pem"
 BUNDLE_VARS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
 JAVA_VAR = "JAVA_TOOL_OPTIONS"
 MAX_LINKS = 40
@@ -103,10 +110,10 @@ def with_java_options(value):
     return f"{value.strip()} {TRUST_STORE_OPTIONS}"
 
 
-def rootfs_file(rootfs, path):
-    """Returns the container path of the image's regular file at the absolute `path`, with its
-    symlinks resolved as the container sees them: an absolute target starts at the root
-    filesystem, and `..` stops there. Returns None when there is no such file."""
+def rootfs_path(rootfs, path):
+    """Returns the absolute `path` in the image with its symlinks resolved as the container sees
+    them: an absolute target starts at the root filesystem, and `..` stops there. Returns None
+    for a symlink loop."""
     parts = path.split("/")
     resolved = []
     links = 0
@@ -127,8 +134,25 @@ def rootfs_file(rootfs, path):
         target = os.readlink(current)
         resolved = [] if target.startswith("/") else resolved
         parts = target.split("/") + parts
-    file = "/" + "/".join(resolved)
-    return file if os.path.isfile(os.path.join(rootfs, *resolved)) else None
+    return "/" + "/".join(resolved)
+
+
+def rootfs_file(rootfs, path):
+    """Returns the container path of the image's regular file at the absolute `path`, with its
+    symlinks resolved, or None when there is no such file."""
+    file = rootfs_path(rootfs, path)
+    return file if file and os.path.isfile(os.path.join(rootfs, file.lstrip("/"))) else None
+
+
+def cert_dir(config, rootfs):
+    """Returns the container path of the image's first certificate directory, with its symlinks
+    resolved, or None when it has none or a mount covers it, where runc would create the file
+    to mount at in the mount's source."""
+    for path in CERT_DIRS:
+        directory = rootfs_path(rootfs, path)
+        if directory and os.path.isdir(os.path.join(rootfs, directory.lstrip("/"))):
+            return None if covering_mount(config["mounts"], directory) else directory
+    return None
 
 
 def covering_mount(mounts, path):
@@ -191,14 +215,19 @@ class Merger:
             return True
         with open(source, "rb") as own_file:
             own = own_file.read()
-        merged = os.path.join(self.bundle, f"firebrick-ca-{len(self.merged)}.pem")
-        with open(merged, "wb") as target:
-            target.write(own if own.endswith(b"\n") or not own else own + b"\n")
-            target.write(self.ca)
-        os.chmod(merged, 0o644)
+        own = own if own.endswith(b"\n") or not own else own + b"\n"
+        self.add(f"firebrick-ca-{len(self.merged)}.pem", own + self.ca, destination)
         self.merged.add(destination)
-        self.mounts.append(mount(merged, destination))
         return True
+
+    def add(self, name, contents, destination):
+        """Writes the contents to the file `name` in the bundle directory and mounts it at
+        `destination`."""
+        path = os.path.join(self.bundle, name)
+        with open(path, "wb") as target:
+            target.write(contents)
+        os.chmod(path, 0o644)
+        self.mounts.append(mount(path, destination))
 
 
 def read_ca(path):
@@ -225,6 +254,10 @@ def trust_ca(config, bundle):
         path = env[names[name]].partition("=")[2]
         if path != CONTAINER_BUNDLE and not merger.merge(path):
             env[names[name]] = f"{name}={CONTAINER_BUNDLE}"
+
+    directory = cert_dir(config, merger.rootfs)
+    if directory is not None:
+        merger.add(CERT_DIR_FILE, merger.ca, f"{directory.rstrip('/')}/{CERT_DIR_FILE}")
 
     if os.path.isfile(STORE):
         merger.mounts.append(mount(STORE, CONTAINER_STORE))

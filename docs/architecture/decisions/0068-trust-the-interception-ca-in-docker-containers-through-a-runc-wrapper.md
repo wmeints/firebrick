@@ -57,6 +57,12 @@ arguments:
   container sees them, so it never reads a file of the VM the container doesn't
   have. When the container has no such file, the variable points at
   `/etc/firebrick/ca-certificates.crt` instead.
+- It mounts the CA read-only as `firebrick-cas.pem` in the image's certificate
+  directory, `/etc/ssl/certs` or `/etc/pki/tls/certs`, unless a mount covers it.
+  Go loads every file there besides the system bundle, so Go programs that never
+  see the variables, such as `containerd`, which systemd starts in a kind node,
+  trust the CA too. A file of its own doesn't stop a container from rebuilding
+  the system bundle.
 - It mounts the Java trust store at `/etc/firebrick/firebrick.p12` when fbkd has
   built it, and adds it to `JAVA_TOOL_OPTIONS`, after the container's own
   options, unless they set `-Djavax.net.ssl.trustStore=` themselves.
@@ -88,7 +94,9 @@ through unchanged.
 - A container that Docker starts keeps the empty mount points in its writable
   layer, so `docker diff` lists `/etc/firebrick` and `docker commit` saves it.
 - Programs with a built-in CA store, or that read only the image's system bundle
-  and ignore the variables, still fail.
+  and ignore the variables, still fail, unless they are written in Go.
+- Containers that a runtime inside a container starts, such as the pods of a
+  kind cluster, don't trust the CA, because that runtime uses its own runc.
 - Every container start runs a Python script in front of runc, also without TLS
   interception.
 - A sandbox on an older default `firebrick-base` image gets the wrapper with

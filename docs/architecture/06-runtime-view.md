@@ -672,7 +672,17 @@ below is the contents of both files that exist, the interception CA first
    starts at the container's root filesystem and `..` stops there, so a link
    never leads to a file of the VM. When the container has no such file, or the
    variable has no value, it points at Firebrick's bundle instead.
-3. When fbkd has built the Java trust store, it mounts it read-only at
+3. It writes the CA to `firebrick-cas.pem` in the container's bundle directory
+   and mounts it read-only as `firebrick-cas.pem` in the image's certificate
+   directory, the first of `/etc/ssl/certs` and `/etc/pki/tls/certs` that
+   resolves to a directory, unless one of Docker's mounts covers it, because
+   runc would create the file to mount at in the mount's source. Go loads every
+   file in these directories besides the system bundle, so programs that never
+   see the variables trust the CA too, such as `containerd` in a kind node,
+   which systemd starts without the environment of the container's first
+   process. OpenSSL looks certificates in the directory up by hash and doesn't
+   read the file.
+4. When fbkd has built the Java trust store, it mounts it read-only at
    `/etc/firebrick/firebrick.p12` and adds
    `-Djavax.net.ssl.trustStore=/etc/firebrick/firebrick.p12
    -Djavax.net.ssl.trustStorePassword=changeit` to `JAVA_TOOL_OPTIONS`, after
@@ -681,9 +691,10 @@ below is the contents of both files that exist, the interception CA first
 For a foreground `run`, the script runs runc as a child process, passes on the
 signals it gets and runc's exit code, and then removes the empty files and
 directories runc created in the root filesystem to mount at, such as
-`/etc/firebrick`, so BuildKit doesn't save them in the step's layer. It skips a
-path when part of it is a symlink. For `create` and a detached `run` it replaces
-itself with runc, and the mount points stay in the container's writable layer.
+`/etc/firebrick` and `/etc/ssl/certs/firebrick-cas.pem`, so BuildKit doesn't
+save them in the step's layer. It skips a path when part of it is a symlink. For
+`create` and a detached `run` it replaces itself with runc, and the mount points
+stay in the container's writable layer.
 
 Without either file, which happens only without a network or when the host's
 trust store is empty, and for every other runc command, the script passes the
@@ -698,6 +709,9 @@ in the VM.
 - `docker exec` sessions get the mounts, but not the variables. A builder of
   another driver, such as `docker buildx create --driver docker-container`, runs
   its own runc, so its build steps don't trust the CA.
+- A container runtime inside a container, such as the `containerd` of a kind
+  node, starts its containers with its own runc, so the pods of a kind cluster
+  don't trust the CA, although the node pulls their images.
 
 ### Setting environment variables
 
