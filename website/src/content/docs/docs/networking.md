@@ -54,45 +54,70 @@ Keep in mind that:
 - Firebrick intercepts HTTPS to check the host name, with a certificate
   authority that the sandbox trusts. Tools that pin certificates or bring their
   own CA store fail. HTTP/3 is blocked, so clients fall back to HTTP/2 or 1.1.
-- The sandbox trusts that certificate authority through its system bundle, which
-  `SSL_CERT_FILE` points at, and through `/etc/ssl/certs`, so tools that only
-  read `SSL_CERT_DIR=/usr/lib/ssl/certs` trust it as well. A custom image needs
-  `openssl` for the second; without it, only the bundle trusts the certificate
-  authority and the daemon log has a warning.
-- Firebrick checks the upstream servers against your host's system trust store.
-  The daemon ignores `SSL_CERT_FILE` and `SSL_CERT_DIR` from your shell, so add
-  a corporate certificate authority, such as the one of a TLS-inspecting proxy,
-  to the system trust store instead: the Keychain on macOS, the Windows
-  certificate store, or `update-ca-certificates` on Linux.
-- Java trusts that certificate authority through `JAVA_TOOL_OPTIONS`, which
-  points every JVM at a trust store Firebrick builds when the sandbox starts, so
-  JDKs you install later with `mise use java@...` work too. Every JVM prints
-  `Picked up JAVA_TOOL_OPTIONS: ...` to stderr. Options you set in `env` come
-  first, and a `-Djavax.net.ssl.trustStore=` of your own replaces Firebrick's
-  store. A `JAVA_TOOL_OPTIONS` from the image is hidden, so set it in `env`
-  instead. A custom image needs OpenSSL 3.2 or newer to build the store; without
-  it, `fbk start` prints a warning.
-- Docker containers in the sandbox trust that certificate authority too, so
-  upstream images and Testcontainers work without changes. In the
-  `firebrick-base` image, Docker mounts a certificate bundle into every
-  container at `/etc/firebrick/ca-certificates.crt`, made of the image's own
-  system bundle and the certificate authority, and points `SSL_CERT_FILE`,
-  `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` at it. When
-  the image or `docker run -e` sets one of these variables to a bundle in the
-  image or in a mounted volume, that bundle gets the certificate authority
-  added; when the file doesn't exist, the variable points at Firebrick's bundle
-  instead. When the sandbox has the Java trust store, Docker mounts it at
-  `/etc/firebrick/firebrick.p12` and adds it to `JAVA_TOOL_OPTIONS`, unless the
-  container sets a `-Djavax.net.ssl.trustStore=` of its own. `docker exec`
-  `docker build` `RUN` steps trust it too, and the built image keeps none of
-  this. `docker exec` sessions don't get the variables, and programs that read
-  only the image's system bundle don't trust the certificate authority. A
-  sandbox on an older `firebrick-base` image gets this with `fbk upgrade`, which
-  removes its Docker images and containers.
+- The sandbox, Java and Docker containers trust that certificate authority; see
+  [Trusted certificate authorities](#trusted-certificate-authorities).
 - A secret's allowed hosts must be allowed by the network rules too. See
   [Secrets](/docs/secrets/).
 - `mise install` downloads its tools when the sandbox starts, so allow the hosts
   it needs, or set `mise.enabled: false`.
+
+## Trusted certificate authorities
+
+A sandbox with a network trusts more certificate authorities than its image
+does:
+
+- **Your host's root certificates.** Firebrick copies the roots of your host's
+  system trust store into the sandbox: the Keychain on macOS, the Windows
+  certificate store, or the system bundle on Linux. Behind a TLS-inspecting
+  proxy such as Zscaler, Netskope or Cloudflare Warp, the sandbox then trusts
+  the proxy's certificate authority as your host does, with or without
+  `enforce`. Firebrick ignores `SSL_CERT_FILE` and `SSL_CERT_DIR` from your
+  shell, so install a corporate certificate authority in the system trust store,
+  for example with `update-ca-certificates` on Linux.
+- **Firebrick's interception certificate authority**, when it
+  [intercepts HTTPS](#restricting-outgoing-traffic) to enforce the rules or for
+  [secrets](/docs/secrets/). The interception checks the servers against your
+  host's system trust store.
+
+The sandbox trusts both through Firebrick's bundle
+`/etc/firebrick/ca-certificates.crt`, which Firebrick writes from the image's
+system bundle and both kinds of certificate authorities each time the sandbox
+starts, and through `/etc/ssl/certs` for tools that only read
+`SSL_CERT_DIR=/usr/lib/ssl/certs`. It points `SSL_CERT_FILE`,
+`REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` at the bundle, so Python and curl use
+it instead of roots of their own, and `NODE_EXTRA_CA_CERTS`, so Node adds it to
+its built-in roots. A value you set in `env` wins, and a value the image sets is
+hidden, so set it in `env` instead. A custom image needs `openssl` for
+`/etc/ssl/certs`; without it, only the bundles trust them and the daemon log has
+a warning. A sandbox created before Firebrick copied your host's roots gets them
+the next time it's recreated: when `fbk network` changes its settings, when `fbk
+upgrade` moves it to a new image, or after `fbk rm` and `fbk start`.
+
+Java trusts them through `JAVA_TOOL_OPTIONS`, which points every JVM at a trust
+store Firebrick builds when the sandbox starts, so JDKs you install later with
+`mise use java@...` work too. Every JVM prints `Picked up JAVA_TOOL_OPTIONS:
+...` to stderr. Options you set in `env` come first, and a
+`-Djavax.net.ssl.trustStore=` of your own replaces Firebrick's store. A
+`JAVA_TOOL_OPTIONS` from the image is hidden, so set it in `env` instead. A
+custom image needs OpenSSL 3.2 or newer to build the store; without it, `fbk
+start` prints a warning and Java can't make HTTPS connections.
+
+Docker containers in the sandbox trust them too, so upstream images and
+Testcontainers work without changes. In the `firebrick-base` image, Docker
+mounts a certificate bundle into every container at
+`/etc/firebrick/ca-certificates.crt`, made of the image's own system bundle and
+these certificate authorities, and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
+`CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS` at it. When the image or `docker run
+-e` sets one of these variables to a bundle in the image or in a mounted volume,
+that bundle gets them added; when the file doesn't exist, the variable points at
+Firebrick's bundle instead. When the sandbox has the Java trust store, Docker
+mounts it at `/etc/firebrick/firebrick.p12` and adds it to `JAVA_TOOL_OPTIONS`,
+unless the container sets a `-Djavax.net.ssl.trustStore=` of its own. `docker
+build` `RUN` steps trust them too, and the built image keeps none of this.
+`docker exec` sessions don't get the variables, and programs that read only the
+image's system bundle don't trust them. A sandbox on an older `firebrick-base`
+image gets this with `fbk upgrade`, which removes its Docker images and
+containers.
 
 ## Using an outbound proxy
 

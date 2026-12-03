@@ -14,11 +14,11 @@ use super::{
     sync_ssh_config,
 };
 use crate::guest::clipboard;
-use crate::sandboxes::provision::cert_dir;
 use crate::sandboxes::provision::java;
 use crate::sandboxes::provision::mise::{self};
 use crate::sandboxes::provision::network;
 use crate::sandboxes::provision::pull::{self, PullUpdate};
+use crate::sandboxes::provision::trusted_cas;
 use crate::secrets::{self, Secret};
 use firebrick_spec::{DEFAULT_ROOT_DISK_MIB, NetworkSpec};
 use microsandbox::sandbox::{PullPolicy, SandboxBuilder, SandboxHandle};
@@ -181,9 +181,10 @@ impl SandboxManager {
     }
     /// Stops the sandbox when it's live, takes a snapshot of its disk and replaces it with one
     /// created with the change and the egress rules, and stops that one again when the sandbox
-    /// was stopped. A new image gets the workspace's mise tools when the sandbox has mise
-    /// enabled, and a live sandbox the interception CA in its certificate directory and its Java
-    /// trust store; a failed install is returned once the sandbox is in the state it was in.
+    /// was stopped. The recreated sandbox gets Firebrick's CA bundle before a new image gets the
+    /// workspace's mise tools when the sandbox has mise enabled, and a live sandbox gets its
+    /// Java trust store; a failed install is returned once the sandbox is in the state it was
+    /// in.
     async fn replace(
         &self,
         sb: &SandboxHandle,
@@ -207,16 +208,16 @@ impl SandboxManager {
         };
 
         let recreated = self.recreate(recreation, &snapshot).await?;
+        trusted_cas::apply(&recreated).await;
         let installed = install_tools_after(change, &recreated, recreation.settings).await;
 
         if was_live {
-            // Both `apply`s log a failure, and the next start reports a failed Java build to the
-            // user. The update itself succeeded, so its response doesn't fail over them.
-            cert_dir::apply(&recreated).await;
+            // `apply` logs a failed build, and the next start reports it to the user. The
+            // update itself succeeded, so its response doesn't fail over it.
             java::apply(&recreated).await.ok();
         } else {
-            // The recreated sandbox boots, so stop it again; it links the CA and builds the
-            // store when it starts again.
+            // The recreated sandbox boots, so stop it again; it builds the store when it
+            // starts again.
             stop_recreated(name, change).await?;
         }
 
@@ -257,9 +258,9 @@ impl SandboxManager {
         Ok(sb)
     }
     /// Creates the sandbox of the settings from the builder `builder` returns for them with its
-    /// secrets and the egress rules. The settings get the Java trust store options when the
-    /// secrets or the rules turn on TLS interception, and lose them otherwise. microsandbox
-    /// boots the sandbox.
+    /// secrets and the egress rules. The settings get the variables that let its clients trust
+    /// the host's roots and the interception CA when the network is enabled, and lose them
+    /// otherwise. microsandbox boots the sandbox.
     async fn create_from(
         &self,
         settings: &SandboxSettings,
@@ -270,9 +271,7 @@ impl SandboxManager {
         let secrets = self
             .load_secrets_for(&settings.name)
             .map_err(|err| err.to_string())?;
-        let settings = settings
-            .clone()
-            .with_java_trust_store(java::will_intercept(network, &secrets));
+        let settings = settings.clone().with_trust_env(network.is_enabled());
 
         // A snapshot has no image to pull, and a new image was pulled before, so there's no
         // progress to report.

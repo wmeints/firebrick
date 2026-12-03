@@ -209,9 +209,12 @@ async fn add_with_roots(
     network: &NetworkSpec,
     roots: Option<&Path>,
 ) -> Result<SandboxBuilder, MicrosandboxError> {
+    // The host's roots let the guest reach servers behind a TLS-inspecting proxy on the host
+    // network, such as Zscaler, without TLS interception.
     let builder = with_proxy(builder, network.proxy.as_ref())
         .await?
-        .label(dns::LABEL, dns::FOLLOWS_HOST);
+        .label(dns::LABEL, dns::FOLLOWS_HOST)
+        .network(|n| n.trust_host_cas(true));
 
     if !network.enforce {
         let builder = builder.network(|n| n.policy(open_policy()));
@@ -617,6 +620,41 @@ mod tests {
 
         assert!(tls.enabled);
         assert_eq!(tls.upstream_ca_cert, [roots]);
+    }
+
+    #[tokio::test]
+    async fn only_an_enabled_network_ships_the_host_roots_into_the_guest() {
+        let secret = Secret::new("GH_TOKEN".to_string(), "abc".to_string(), vec![]).unwrap();
+        let cases = [
+            (enforced(&["example.com"], &[]), vec![], true),
+            (NetworkSpec::default(), vec![], true),
+            (NetworkSpec::default(), vec![secret.clone()], true),
+            (disabled(NetworkSpec::default()), vec![], false),
+            (disabled(NetworkSpec::default()), vec![secret], false),
+        ];
+
+        let shipped = ships_host_roots(&cases).await;
+        let expected: Vec<bool> = cases.iter().map(|(_, _, expected)| *expected).collect();
+        assert_eq!(shipped, expected);
+    }
+
+    /// Returns whether microsandbox ships the host's roots into a sandbox with each network and
+    /// secrets.
+    async fn ships_host_roots(cases: &[(NetworkSpec, Vec<Secret>, bool)]) -> Vec<bool> {
+        let mut shipped = vec![];
+        for (network, secrets, _) in cases {
+            shipped.push(host_roots_of(network, secrets).await);
+        }
+        shipped
+    }
+
+    /// Whether microsandbox ships the host's roots into a sandbox with the network and secrets.
+    async fn host_roots_of(network: &NetworkSpec, secrets: &[Secret]) -> bool {
+        config_with(network, secrets)
+            .await
+            .spec
+            .network
+            .trust_host_cas
     }
 
     #[cfg(not(windows))]

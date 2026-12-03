@@ -35,9 +35,9 @@ placeholder in an HTTP header, the host replaces it with the real value.
 Requests that carry it to other hosts are blocked.
 
 To read the requests, Firebrick intercepts HTTPS with a certificate authority
-that the sandbox trusts, also without enforced network rules. Java trusts it
-through `JAVA_TOOL_OPTIONS`; see
-[Networking](/docs/networking/#restricting-outgoing-traffic).
+that the sandbox trusts, also without enforced network rules. Java and Docker
+containers trust it too; see
+[Trusted certificate authorities](/docs/networking/#trusted-certificate-authorities).
 
 ## Allowed hosts
 

@@ -2210,7 +2210,8 @@ async fn start_rejects_env_that_conflicts_with_a_secret() {
     }
     assert_eq!(created, None);
     assert_eq!(status, Some(SandboxStatus::Stopped));
-    assert!(stored.is_empty(), "{stored:?}");
+    // The sandbox keeps only the variables fbkd gives every sandbox with a network.
+    assert_eq!(stored, trust_env());
 }
 
 /// Asks the daemon to set a secret with the name, for the sandbox or globally.
@@ -3179,6 +3180,109 @@ async fn the_certificate_directory_trusts_the_tls_interception_ca() {
     }
 }
 
+/// Splits the host's roots that microsandbox ships into the guest into one file each and prints
+/// `untrusted` for each one that has no hash link in the certificate directory, then the
+/// number of roots and of the files fbkd split them into, the variables that point at the
+/// bundle and the mode of the Java trust store.
+const HOST_CAS_SCRIPT: &str = r#"dir=$(mktemp -d)
+awk -v prefix="$dir/ca-" '
+  /-----BEGIN CERTIFICATE-----/ { n++; out = prefix n ".pem" }
+  out { print > out }
+  /-----END CERTIFICATE-----/ { close(out); out = "" }
+' /.msb/tls/host-cas.pem
+for ca in "$dir"/ca-*.pem; do
+  found=
+  for link in /etc/ssl/certs/"$(openssl x509 -hash -noout -in "$ca")".*; do
+    cmp -s "$link" "$ca" && found=yes
+  done
+  [ -n "$found" ] || echo "untrusted $ca"
+done
+echo "roots $(ls "$dir" | wc -l)"
+echo "split $(ls /etc/ssl/certs/firebrick-host-cas-*.pem | wc -l)"
+echo "SSL_CERT_FILE=$SSL_CERT_FILE"
+echo "REQUESTS_CA_BUNDLE=$REQUESTS_CA_BUNDLE"
+echo "CURL_CA_BUNDLE=$CURL_CA_BUNDLE"
+echo "NODE_EXTRA_CA_CERTS=$NODE_EXTRA_CA_CERTS"
+stat -c %a /etc/ssl/certs/java/firebrick.p12 2>&1
+sleep 1
+"#;
+
+#[tokio::test]
+async fn a_sandbox_without_tls_interception_trusts_the_host_cas() {
+    let name: &str = &sandbox_name("network-host-cas");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("network-host-cas").await;
+    let mut client = daemon.client().await;
+    let request = StartSandboxRequest {
+        image: CURL_IMAGE.to_string(),
+        network: Some(allow_policy(false, &[])),
+        ..start_request(name)
+    };
+    start_and_wait(&mut client, request).await;
+
+    let (output, _) = run_command(&mut client, name, "sh", &["-c", HOST_CAS_SCRIPT]).await;
+    let spec = sandbox_spec(name).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    let lines = lines_of(&output);
+    let bundle = "/etc/firebrick/ca-certificates.crt";
+    assert!(spec.network.trust_host_cas);
+    assert!(spec.network.tls.is_none_or(|tls| !tls.enabled), "{output}");
+    assert!(!output.contains("untrusted"), "{output}");
+    let roots = lines.iter().find_map(|line| line.strip_prefix("roots "));
+    let split = lines.iter().find_map(|line| line.strip_prefix("split "));
+    assert!(roots.is_some_and(|count| count != "0"), "{output}");
+    // fbkd wrote each root to a file of its own, so the hash links aren't only the image's.
+    assert_eq!(split, roots, "{output}");
+    for var in [
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+    ] {
+        assert!(
+            lines.contains(&format!("{var}={bundle}").as_str()),
+            "{output}"
+        );
+    }
+    assert_eq!(lines.last(), Some(&"644"), "{output}");
+}
+
+/// An image without Debian's bundle path, `/etc/ssl/certs/ca-certificates.crt`.
+const FEDORA_IMAGE: &str = "fedora:42";
+
+#[tokio::test]
+async fn the_bundle_variables_work_on_an_image_with_another_bundle_path() {
+    let name: &str = &sandbox_name("network-fedora");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("network-fedora").await;
+    let mut client = daemon.client().await;
+    let request = StartSandboxRequest {
+        image: FEDORA_IMAGE.to_string(),
+        network: Some(allow_policy(false, &[])),
+        ..start_request(name)
+    };
+    start_and_wait(&mut client, request).await;
+
+    // curl reads `CURL_CA_BUNDLE`, which names Firebrick's bundle.
+    let script = "echo \"$CURL_CA_BUNDLE\"; \
+                  curl -sS -o /dev/null -w '%{http_code}\\n' https://example.com 2>&1; sleep 1";
+    let (output, _) = run_command(&mut client, name, "sh", &["-c", script]).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    assert_eq!(
+        lines_of(&output),
+        ["/etc/firebrick/ca-certificates.crt", "200"],
+        "{output}"
+    );
+}
+
 /// Connects to `example.com` with OpenSSL, trusting only the hashed certificates in
 /// `/etc/ssl/certs` and not the bundle, and returns the issuer and the verification result.
 async fn verify_with_cert_dir(
@@ -3254,7 +3358,7 @@ async fn enforced_sandbox_without_openssl_starts_and_says_why_java_has_no_trust_
 }
 
 #[tokio::test]
-async fn update_network_with_enforcement_gives_a_running_sandbox_the_java_trust_store() {
+async fn update_network_with_enforcement_keeps_the_java_trust_store_of_a_running_sandbox() {
     let name: &str = &sandbox_name("update-java");
     remove_sandbox_and_snapshots(name).await;
 
@@ -3276,27 +3380,21 @@ async fn update_network_with_enforcement_gives_a_running_sandbox_the_java_trust_
     daemon.stop().await;
     remove_sandbox_and_snapshots(name).await;
 
-    assert_eq!(before.java_tool_options, None);
-    assert_eq!(
-        after.java_tool_options.as_deref(),
-        Some(JAVA_TRUST_STORE_OPTIONS)
-    );
+    // A sandbox with a network has the variables and the store with and without interception.
+    assert_eq!(before.trust_env, trust_env());
+    assert_eq!(after.trust_env, trust_env());
     assert_eq!(mode.trim(), "644");
 }
 
 #[tokio::test]
-async fn sandbox_without_tls_interception_gets_no_java_options() {
+async fn sandbox_without_a_network_gets_no_trust_variables() {
     let name: &str = &sandbox_name("network-no-java");
     remove_sandbox(name).await;
 
     let daemon = TestDaemon::start("network-no-java").await;
     let mut client = daemon.client().await;
     // The curl image has OpenSSL 3.2 or newer, so it could build the store.
-    let request = StartSandboxRequest {
-        image: CURL_IMAGE.to_string(),
-        ..start_request(name)
-    };
-    start_and_wait(&mut client, request).await;
+    start_curl_sandbox(&mut client, name, Some(disabled_network())).await;
     let mode = java_trust_store_mode(&mut client, name).await;
     let spec = sandbox_spec(name).await;
 
@@ -3304,7 +3402,9 @@ async fn sandbox_without_tls_interception_gets_no_java_options() {
     remove_sandbox(name).await;
 
     assert!(
-        spec.env.iter().all(|var| var.key != "JAVA_TOOL_OPTIONS"),
+        spec.env
+            .iter()
+            .all(|var| !TRUST_VARS.contains(&var.key.as_str())),
         "{:?}",
         spec.env
     );
@@ -3430,10 +3530,36 @@ struct KeptSettings {
     init: bool,
     docker_disk_mib: Option<u32>,
     clipboard_route: bool,
-    /// The variables from the spec, without `JAVA_TOOL_OPTIONS`.
+    /// The variables from the spec, without the [`TRUST_VARS`].
     env: BTreeMap<String, String>,
-    /// The `JAVA_TOOL_OPTIONS` fbkd gives a sandbox with TLS interception.
-    java_tool_options: Option<String>,
+    /// The [`TRUST_VARS`] the sandbox has.
+    trust_env: BTreeMap<String, String>,
+}
+
+/// The variables fbkd gives a sandbox with a network so its clients trust the host's roots and
+/// the TLS interception CA.
+const TRUST_VARS: [&str; 5] = [
+    "JAVA_TOOL_OPTIONS",
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+];
+
+/// The [`TRUST_VARS`] with the values fbkd gives them.
+fn trust_env() -> BTreeMap<String, String> {
+    let bundle = "/etc/firebrick/ca-certificates.crt";
+    TRUST_VARS
+        .iter()
+        .map(|&name| {
+            let value = if name == "JAVA_TOOL_OPTIONS" {
+                JAVA_TRUST_STORE_OPTIONS
+            } else {
+                bundle
+            };
+            (name.to_string(), value.to_string())
+        })
+        .collect()
 }
 
 async fn kept_settings(
@@ -3453,33 +3579,27 @@ async fn kept_settings(
         docker_disk_mib: docker_disk_mib(&spec),
         clipboard_route: has_clipboard_route(name, &spec),
         env: env::stored(&spec),
-        java_tool_options: None,
+        trust_env: BTreeMap::new(),
     }
-    .with_java_tool_options_apart()
+    .with_trust_env_apart()
 }
 
 impl KeptSettings {
-    /// Moves `JAVA_TOOL_OPTIONS` from the variables to its own field.
-    fn with_java_tool_options_apart(mut self) -> Self {
-        self.java_tool_options = self.env.remove("JAVA_TOOL_OPTIONS");
+    /// Moves the [`TRUST_VARS`] from the variables to their own field.
+    fn with_trust_env_apart(mut self) -> Self {
+        self.trust_env = TRUST_VARS
+            .iter()
+            .filter_map(|&name| Some((name.to_string(), self.env.remove(name)?)))
+            .collect();
         self
     }
 }
 
-/// Asserts that a sandbox recreated without TLS interception kept its settings, but lost the
-/// `JAVA_TOOL_OPTIONS` it had with TLS interception, because Java needs no trust store.
-fn assert_kept_without_java_options(after: KeptSettings, before: KeptSettings) {
-    assert_eq!(
-        before.java_tool_options.as_deref(),
-        Some(JAVA_TRUST_STORE_OPTIONS)
-    );
-    assert_eq!(
-        after,
-        KeptSettings {
-            java_tool_options: None,
-            ..before
-        }
-    );
+/// Asserts that a sandbox recreated without TLS interception kept its settings, including the
+/// trust variables, because its clients still trust the host's roots.
+fn assert_kept_with_trust_env(after: KeptSettings, before: KeptSettings) {
+    assert_eq!(before.trust_env, trust_env());
+    assert_eq!(after, before);
 }
 
 /// Asserts that a recreated sandbox kept its settings, including its clipboard route.
@@ -3704,7 +3824,7 @@ async fn update_network_of_stopped_sandbox_keeps_it_stopped() {
     remove_sandbox(name).await;
 
     assert_eq!(after.status, Some(SandboxStatus::Stopped));
-    assert_kept_without_java_options(after.settings, before);
+    assert_kept_with_trust_env(after.settings, before);
     // Without enforcement, microsandbox gets no policy with the rules.
     assert!(
         !after.stored_network.contains("example.com"),
@@ -3906,7 +4026,14 @@ async fn disabled_network_blocks_connections_until_it_is_enabled() {
     assert!(offline.trim_end().ends_with("000"), "{offline:?}");
     assert!(matches!(enabled, Ok(true)), "{enabled:?}");
     assert_eq!(after.status, Some(SandboxStatus::Running));
-    assert_eq!(after.settings, before);
+    // Enabling the network gives the sandbox the trust variables.
+    assert_eq!(
+        after.settings,
+        KeptSettings {
+            trust_env: trust_env(),
+            ..before
+        }
+    );
     assert!(after.snapshots.is_empty(), "{:?}", after.snapshots);
     assert_eq!(markers, "kept\r\nkept\r\n");
     assert!(online.trim_end().ends_with("200"), "{online:?}");
@@ -3921,8 +4048,10 @@ async fn update_network_disables_the_network_once() {
     let daemon = TestDaemon::start("network-disable").await;
     let mut client = daemon.client().await;
     start_curl_sandbox(&mut client, name, None).await;
+    let before = kept_settings(&mut client, name).await;
 
     let disabled = update_network(&mut client, name, disabled_network()).await;
+    let after = kept_settings(&mut client, name).await;
     let offline = fetch(&mut client, name, "http://1.1.1.1").await;
     // A disabled network ignores its rules, so changing them doesn't recreate the sandbox.
     let still_disabled = update_network(
@@ -3939,6 +4068,15 @@ async fn update_network_disables_the_network_once() {
     remove_sandbox_and_snapshots(name).await;
 
     assert!(matches!(disabled, Ok(true)), "{disabled:?}");
+    // Without a network the sandbox loses the trust variables and keeps the rest.
+    assert_eq!(before.trust_env, trust_env());
+    assert_eq!(
+        after,
+        KeptSettings {
+            trust_env: BTreeMap::new(),
+            ..before
+        }
+    );
     assert!(offline.trim_end().ends_with("000"), "{offline:?}");
     assert!(matches!(still_disabled, Ok(false)), "{still_disabled:?}");
 }
@@ -5960,7 +6098,7 @@ const RUNC_WRAPPER: &[u8] = include_bytes!("../../../image/firebrick-runc");
 /// `nostore` flag. Like the real runc, the fake creates the mount points in `/etc/firebrick` on
 /// `run`, and then it exits with 3. Prints the arguments runc got and its exit code unless it's
 /// 0, then the container's variables and mounts, or the file itself when it isn't JSON
-/// anymore, what each merged bundle holds before the CA, and `stubs left` when the mount
+/// anymore, what each merged bundle holds before the CAs, and `stubs left` when the mount
 /// points are still there.
 const RUNC_CREATE_SCRIPT: &str = r#"set -e
 cat > /usr/local/sbin/firebrick-runc
@@ -6001,6 +6139,30 @@ cat /tmp/runc-args
 python3 - <<'PY'
 import json
 import os
+import re
+
+PEM = r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----"
+# The certificates of the CA files, the interception CA first.
+blocks = []
+for path in ("/.msb/tls/ca.pem", "/.msb/tls/host-cas.pem"):
+    if os.path.exists(path):
+        blocks += re.findall(PEM, open(path).read(), re.S)
+
+
+def own_part(content):
+    """Returns what the merged bundle holds before the CAs when it ends in exactly their
+    certificates, each starting a line of its own, or "without the CA" otherwise."""
+    start = content.find(blocks[0]) if blocks else -1
+    if start < 0:
+        return "without the CA"
+    tail = content[start:]
+    begins = [start + found.start() for found in re.finditer("-----BEGIN", tail)]
+    on_own_lines = all(i == 0 or content[i - 1] == "\n" for i in begins)
+    if re.findall(PEM, tail, re.S) != blocks or not on_own_lines:
+        return "without the CA"
+    return content[:start].strip()
+
+
 try:
     config = json.load(open("/tmp/bundle/config.json"))
 except ValueError:
@@ -6008,13 +6170,10 @@ except ValueError:
     raise SystemExit
 for var in config["process"]["env"]:
     print(var)
-ca = open("/.msb/tls/ca.pem").read() if os.path.exists("/.msb/tls/ca.pem") else ""
 for mount in config.get("mounts", []):
     print(mount["source"], mount["destination"], ",".join(mount["options"]))
     if mount["source"].startswith("/tmp/bundle/"):
-        content = open(mount["source"]).read()
-        own = content[: -len(ca)].strip() if ca and content.endswith(ca) else "without the CA"
-        print("merged:", own)
+        print("merged:", own_part(open(mount["source"]).read()))
 PY
 [ ! -e /tmp/bundle/rootfs/etc/firebrick ] || echo "stubs left"
 "#;
@@ -6044,12 +6203,11 @@ fn runc_args(command: &str) -> String {
     format!("--root /run/runc {command} ctr")
 }
 
-/// Starts a sandbox from [`PYTHON_IMAGE`], with TLS interception when `enforce`, and runs
-/// [`RUNC_CREATE_SCRIPT`] in it with each config, runc command and flags. Returns the stdout
-/// and stderr of each run.
+/// Starts a sandbox from [`PYTHON_IMAGE`] with the network, and runs [`RUNC_CREATE_SCRIPT`] in
+/// it with each config, runc command and flags. Returns the stdout and stderr of each run.
 async fn runc_create(
     name: &str,
-    enforce: bool,
+    network: NetworkPolicy,
     cases: &[(&str, &str, &str)],
 ) -> Vec<(String, String)> {
     remove_sandbox(name).await;
@@ -6057,7 +6215,7 @@ async fn runc_create(
     let mut client = daemon.client().await;
     let request = StartSandboxRequest {
         image: PYTHON_IMAGE.to_string(),
-        network: Some(allow_policy(enforce, &["example.com"])),
+        network: Some(network),
         ..start_request(name)
     };
     start_and_wait(&mut client, request).await;
@@ -6110,28 +6268,15 @@ fn unchanged_container(args: &str) -> [&str; 7] {
     ]
 }
 
-#[tokio::test]
-async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
-    let name: &str = &sandbox_name("runc-trust");
-    let cases = [
-        (CONTAINER_CONFIG, CREATE, "system"),
-        ("not json", CREATE, ""),
-        (OWN_STORE_CONFIG, "create -b=/tmp/bundle", ""),
-        (VOLUME_CONFIG, "create -b /tmp/bundle", "nostore"),
-        (CONTAINER_CONFIG, "start --bundle /tmp/bundle", ""),
-        (CONTAINER_CONFIG, "run --bundle /tmp/bundle", "system"),
-        (CONTAINER_CONFIG, "run -d --bundle /tmp/bundle", "system"),
-    ];
-    let outputs = runc_create(name, true, &cases).await;
-
+/// The output for [`CONTAINER_CONFIG`] created from an image with a system bundle when the
+/// wrapper lets the container trust the CAs.
+fn trusting_container(args: &str) -> Vec<String> {
     let bundle = "/etc/firebrick/ca-certificates.crt";
     let options = "rbind,ro,nosuid,nodev";
-    let guest_bundle = format!("/etc/ssl/certs/ca-certificates.crt {bundle} {options}");
-    let store = format!("/etc/ssl/certs/java/firebrick.p12 /etc/firebrick/firebrick.p12 {options}");
-    let trusting = [
-        runc_args(CREATE),
+    vec![
+        args.to_string(),
         "PATH=/usr/bin".to_string(),
-        // The container's own bundle gets the CA appended once, also through a symlink.
+        // The container's own bundle gets the CAs appended once, also through a symlink.
         "CURL_CA_BUNDLE=/cacert.pem".to_string(),
         "SSL_CERT_FILE=/link.pem".to_string(),
         // Files the container doesn't have, also through a symlink that climbs out of its root
@@ -6144,8 +6289,29 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
         "merged: SYSTEM CA".to_string(),
         format!("/tmp/bundle/firebrick-ca-1.pem /cacert.pem {options}"),
         "merged: IMAGE CA".to_string(),
-        store.clone(),
+        format!("/etc/ssl/certs/java/firebrick.p12 /etc/firebrick/firebrick.p12 {options}"),
+    ]
+}
+
+#[tokio::test]
+async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
+    let name: &str = &sandbox_name("runc-trust");
+    let cases = [
+        (CONTAINER_CONFIG, CREATE, "system"),
+        ("not json", CREATE, ""),
+        (OWN_STORE_CONFIG, "create -b=/tmp/bundle", ""),
+        (VOLUME_CONFIG, "create -b /tmp/bundle", "nostore"),
+        (CONTAINER_CONFIG, "start --bundle /tmp/bundle", ""),
+        (CONTAINER_CONFIG, "run --bundle /tmp/bundle", "system"),
+        (CONTAINER_CONFIG, "run -d --bundle /tmp/bundle", "system"),
     ];
+    let outputs = runc_create(name, allow_policy(true, &["example.com"]), &cases).await;
+
+    let bundle = "/etc/firebrick/ca-certificates.crt";
+    let options = "rbind,ro,nosuid,nodev";
+    let guest_bundle = format!("{bundle} {bundle} {options}");
+    let store = format!("/etc/ssl/certs/java/firebrick.p12 /etc/firebrick/firebrick.p12 {options}");
+    let trusting = trusting_container(&runc_args(CREATE));
     assert_eq!(lines_of(&outputs[0].0), trusting);
     assert_eq!(outputs[0].1, "");
     // A config it can't edit still reaches runc unchanged, with the reason on stderr.
@@ -6154,7 +6320,7 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
     assert!(
         outputs[1]
             .1
-            .starts_with("firebrick-runc: the container doesn't trust the TLS interception CA: "),
+            .starts_with("firebrick-runc: the container doesn't trust the host's root CAs and the TLS interception CA: "),
         "{}",
         outputs[1].1
     );
@@ -6190,7 +6356,7 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
     assert_eq!(lines_of(&outputs[4].0), unchanged_container(&start));
     // A foreground `run`, as BuildKit runs build steps, gets the same edits, passes on runc's
     // exit code and removes the mount points runc created before the step's layer is saved.
-    let mut ran = trusting.to_vec();
+    let mut ran = trusting.clone();
     ran[0] = runc_args("run --bundle /tmp/bundle");
     ran.insert(1, "exit 3".to_string());
     assert_eq!(lines_of(&outputs[5].0), ran);
@@ -6199,11 +6365,27 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
 }
 
 #[tokio::test]
-async fn runc_wrapper_leaves_containers_alone_without_tls_interception() {
+async fn runc_wrapper_lets_containers_trust_the_host_cas_without_tls_interception() {
     let name: &str = &sandbox_name("runc-plain");
-    let outputs = runc_create(name, false, &[(CONTAINER_CONFIG, CREATE, "system")]).await;
+    let network = allow_policy(false, &["example.com"]);
+    let outputs = runc_create(name, network, &[(CONTAINER_CONFIG, CREATE, "system")]).await;
 
-    let create = runc_args(CREATE);
-    assert_eq!(lines_of(&outputs[0].0), unchanged_container(&create));
+    assert_eq!(
+        lines_of(&outputs[0].0),
+        trusting_container(&runc_args(CREATE))
+    );
+    assert_eq!(outputs[0].1, "");
+}
+
+#[tokio::test]
+async fn runc_wrapper_leaves_containers_alone_without_a_network() {
+    let name: &str = &sandbox_name("runc-offline");
+    let cases = [(CONTAINER_CONFIG, CREATE, "system nostore")];
+    let outputs = runc_create(name, disabled_network(), &cases).await;
+
+    assert_eq!(
+        lines_of(&outputs[0].0),
+        unchanged_container(&runc_args(CREATE))
+    );
     assert_eq!(outputs[0].1, "");
 }
