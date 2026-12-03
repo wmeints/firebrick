@@ -3150,6 +3150,49 @@ async fn java_trusts_the_tls_interception_ca_and_keeps_the_users_options() {
     );
 }
 
+#[tokio::test]
+async fn the_certificate_directory_trusts_the_tls_interception_ca() {
+    let name: &str = &sandbox_name("network-cert-dir");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("network-cert-dir").await;
+    let mut client = daemon.client().await;
+    let request = StartSandboxRequest {
+        image: CURL_IMAGE.to_string(),
+        network: Some(allow_policy(true, &["example.com"])),
+        ..start_request(name)
+    };
+    start_and_wait(&mut client, request.clone()).await;
+
+    let first = verify_with_cert_dir(&mut client, name).await;
+    stop_sandbox(&mut client, name).await;
+    start_and_wait(&mut client, request).await;
+    let restarted = verify_with_cert_dir(&mut client, name).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    for output in [first, restarted] {
+        // The interception CA issued the certificate, and the directory alone trusts it.
+        assert!(output.contains("microsandbox CA"), "{output}");
+        assert!(output.contains("Verify return code: 0 (ok)"), "{output}");
+    }
+}
+
+/// Connects to `example.com` with OpenSSL, trusting only the hashed certificates in
+/// `/etc/ssl/certs` and not the bundle, and returns the issuer and the verification result.
+async fn verify_with_cert_dir(
+    client: &mut SandboxManagementServiceClient<Channel>,
+    name: &str,
+) -> String {
+    let script = "echo | openssl s_client -connect example.com:443 -servername example.com \
+                  -no-CAfile -no-CAstore -CApath /etc/ssl/certs 2>&1 \
+                  | grep -E 'issuer=|Verify return'; sleep 1";
+    let (output, _) = run_command(client, name, "sh", &["-c", script]).await;
+
+    output
+}
+
 /// Downloads a JDK into the sandbox and requests the URL with Java's HTTP client, see
 /// [`JAVA_FETCH_SCRIPT`]. Returns the output and the exit code.
 async fn java_fetch(

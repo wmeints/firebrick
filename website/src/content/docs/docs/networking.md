@@ -54,6 +54,16 @@ Keep in mind that:
 - Firebrick intercepts HTTPS to check the host name, with a certificate
   authority that the sandbox trusts. Tools that pin certificates or bring their
   own CA store fail. HTTP/3 is blocked, so clients fall back to HTTP/2 or 1.1.
+- The sandbox trusts that certificate authority through its system bundle, which
+  `SSL_CERT_FILE` points at, and through `/etc/ssl/certs`, so tools that only
+  read `SSL_CERT_DIR=/usr/lib/ssl/certs` trust it as well. A custom image needs
+  `openssl` for the second; without it, only the bundle trusts the certificate
+  authority and the daemon log has a warning.
+- Firebrick checks the upstream servers against your host's system trust store.
+  The daemon ignores `SSL_CERT_FILE` and `SSL_CERT_DIR` from your shell, so add
+  a corporate certificate authority, such as the one of a TLS-inspecting proxy,
+  to the system trust store instead: the Keychain on macOS, the Windows
+  certificate store, or `update-ca-certificates` on Linux.
 - Java trusts that certificate authority through `JAVA_TOOL_OPTIONS`, which
   points every JVM at a trust store Firebrick builds when the sandbox starts, so
   JDKs you install later with `mise use java@...` work too. Every JVM prints

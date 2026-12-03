@@ -2,6 +2,7 @@
 //! DNS servers, the host's git identity, the Java trust store, the workspace's mise tools, the
 //! image pull and the network policy with the upstream roots that TLS interception trusts.
 
+pub(crate) mod cert_dir;
 pub mod dns;
 pub mod env;
 pub(crate) mod git;
@@ -12,7 +13,7 @@ pub(crate) mod pull;
 #[cfg(windows)]
 pub(crate) mod upstream_roots;
 
-use microsandbox::sandbox::ExecOutput;
+use microsandbox::sandbox::{ExecOutput, SandboxSpec};
 use thiserror::Error;
 
 /// A command in the guest that exited non-zero.
@@ -33,6 +34,11 @@ impl ExitError {
             stderr: String::from_utf8_lossy(stderr).trim().to_string(),
         }
     }
+}
+
+/// Whether the sandbox with the spec has TLS interception.
+pub fn intercepts(spec: &SandboxSpec) -> bool {
+    spec.network.tls.as_ref().is_some_and(|tls| tls.enabled)
 }
 
 /// Fails with an [`ExitError`] when the command of the output exited non-zero.

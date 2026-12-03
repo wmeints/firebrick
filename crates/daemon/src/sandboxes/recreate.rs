@@ -14,6 +14,7 @@ use super::{
     sync_ssh_config,
 };
 use crate::guest::clipboard;
+use crate::sandboxes::provision::cert_dir;
 use crate::sandboxes::provision::java;
 use crate::sandboxes::provision::mise::{self};
 use crate::sandboxes::provision::network;
@@ -181,8 +182,8 @@ impl SandboxManager {
     /// Stops the sandbox when it's live, takes a snapshot of its disk and replaces it with one
     /// created with the change and the egress rules, and stops that one again when the sandbox
     /// was stopped. A new image gets the workspace's mise tools when the sandbox has mise
-    /// enabled, and a live sandbox its Java trust store; a failed install is returned once the
-    /// sandbox is in the state it was in.
+    /// enabled, and a live sandbox the interception CA in its certificate directory and its Java
+    /// trust store; a failed install is returned once the sandbox is in the state it was in.
     async fn replace(
         &self,
         sb: &SandboxHandle,
@@ -209,12 +210,13 @@ impl SandboxManager {
         let installed = install_tools_after(change, &recreated, recreation.settings).await;
 
         if was_live {
-            // `apply` logs a failed build, and the next start reports it to the user. The
-            // update itself succeeded, so its response doesn't fail over it.
+            // Both `apply`s log a failure, and the next start reports a failed Java build to the
+            // user. The update itself succeeded, so its response doesn't fail over them.
+            cert_dir::apply(&recreated).await;
             java::apply(&recreated).await.ok();
         } else {
-            // The recreated sandbox boots, so stop it again; it builds the store when it
-            // starts again.
+            // The recreated sandbox boots, so stop it again; it links the CA and builds the
+            // store when it starts again.
             stop_recreated(name, change).await?;
         }
 

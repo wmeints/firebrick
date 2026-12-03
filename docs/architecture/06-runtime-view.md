@@ -4,8 +4,15 @@ Every command except `validate` starts by connecting to the daemon over
 `$XDG_RUNTIME_DIR/fbkd.sock`, or on Windows the pipe
 `\\.\pipe\firebrick-<SID>-fbkd`. When nobody listens on the socket, the CLI
 removes a stale socket file, spawns `fbkd` and polls the socket for at most 5
-seconds. The diagrams below show this step once, in
-[Running a session](#running-a-session), and leave it out of the others.
+seconds. `fbkd` inherits the CLI's environment without `SSL_CERT_FILE` and
+`SSL_CERT_DIR`: the sandbox runtimes inherit the daemon's environment, and
+microsandbox's TLS proxy trusts only the paths these variables name instead of
+the host's trust store. A workspace's mise config can set them for its own
+tools, with paths that hold no roots on the host, such as
+`$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs` on macOS, and every
+intercepted HTTPS request would then fail. The diagrams below show this step
+once, in [Running a session](#running-a-session), and leave it out of the
+others.
 
 Once connected, the CLI asks the daemon for its version with `GetVersion`. When
 it differs from the CLI's own version, the CLI prints `note: restarting the
@@ -515,6 +522,27 @@ config is written back to the host (see the
 - The image has no `git`, or `git config` fails or doesn't finish within 5
   seconds: fbkd logs a warning naming the sandbox and the key, and
   `StartSandbox` succeeds.
+
+### Trusting the interception CA in the certificate directory
+
+microsandbox appends its interception CA to the system bundle, but doesn't add
+it to the certificate directory `/etc/ssl/certs`, where OpenSSL looks
+certificates up by their hash. A client that only reads the directory, such as
+one started with `SSL_CERT_DIR=/usr/lib/ssl/certs` and no bundle, would reject
+every intercepted connection with `self-signed certificate in certificate
+chain`. Once a sandbox with TLS interception runs, fbkd therefore links the CA
+into the directory as root, on every start and after a recreate of a running
+sandbox, before it builds the Java trust store:
+
+```sh
+ln -sf /.msb/tls/ca.pem /etc/ssl/certs/firebrick-interception-ca.pem
+openssl rehash /etc/ssl/certs
+```
+
+The link follows the CA microsandbox writes at each boot. When the image has no
+`openssl` or no `/etc/ssl/certs`, or the script fails, fbkd logs a warning
+naming the sandbox and the reason, and the sandbox still trusts the CA through
+the bundle.
 
 ### Trusting the interception CA in Java
 
