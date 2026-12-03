@@ -6094,11 +6094,12 @@ const RUNC_WRAPPER: &[u8] = include_bytes!("../../../image/firebrick-runc");
 /// The container's root filesystem has its own CA bundle at `/cacert.pem`, an absolute symlink
 /// to it at `/link.pem`, and a relative symlink at `/escape.pem` that climbs to `/etc/hostname`,
 /// which only the VM has; with the `system` flag in `$3` it also has a system bundle in
-/// `/etc/ssl/certs`, and with the `pki` flag `/etc/ssl/certs` is a symlink to an empty
-/// `/etc/pki/tls/certs`, as on Fedora. A volume with a CA bundle sits at `/tmp/volume`. The Java
-/// trust store exists unless `$3` has the `nostore` flag. Like the real runc, the fake creates
-/// the mount points in `/etc/firebrick` and `/etc/ssl/certs` on `run`, and then it exits with 3. Prints the arguments runc got and its exit code unless it's
-/// 0, then the container's variables and mounts, or the file itself when it isn't JSON
+/// `/etc/ssl/certs`, with the `pki` flag `/etc/ssl/certs` is a symlink to an empty
+/// `/etc/pki/tls/certs`, as on Fedora, and with the `pkionly` flag it has only the latter. A
+/// volume with a CA bundle sits at `/tmp/volume`. The Java trust store exists unless `$3` has
+/// the `nostore` flag. Like the real runc, the fake creates the mount points in `/etc/firebrick`
+/// on `run`, and then it exits with 3. Prints the arguments runc got and its exit code unless
+/// it's 0, then the container's variables and mounts, or the file itself when it isn't JSON
 /// anymore, what each merged bundle holds before the CAs, and `stubs left` when the mount
 /// points are still there.
 const RUNC_CREATE_SCRIPT: &str = r#"set -e
@@ -6112,7 +6113,6 @@ case " $* " in
     mkdir -p /tmp/bundle/rootfs/etc/firebrick
     : > /tmp/bundle/rootfs/etc/firebrick/ca-certificates.crt
     : > /tmp/bundle/rootfs/etc/firebrick/firebrick.p12
-    [ ! -d /tmp/bundle/rootfs/etc/ssl/certs ] || : > /tmp/bundle/rootfs/etc/ssl/certs/firebrick-cas.pem
     exit 3 ;;
 esac
 RUNC
@@ -6137,6 +6137,7 @@ case " $3 " in
   *" pki "*)
     mkdir -p /tmp/bundle/rootfs/etc/ssl /tmp/bundle/rootfs/etc/pki/tls/certs
     ln -s ../pki/tls/certs /tmp/bundle/rootfs/etc/ssl/certs ;;
+  *" pkionly "*) mkdir -p /tmp/bundle/rootfs/etc/pki/tls/certs ;;
 esac
 printf '%s' "$1" > /tmp/bundle/config.json
 code=0
@@ -6182,8 +6183,7 @@ for mount in config.get("mounts", []):
     if mount["source"].startswith("/tmp/bundle/"):
         print("merged:", own_part(open(mount["source"]).read()))
 PY
-[ ! -e /tmp/bundle/rootfs/etc/firebrick ] && [ ! -e /tmp/bundle/rootfs/etc/ssl/certs/firebrick-cas.pem ] ||
-  echo "stubs left"
+[ ! -e /tmp/bundle/rootfs/etc/firebrick ] || echo "stubs left"
 "#;
 
 /// A container's config with its own `JAVA_TOOL_OPTIONS`, `CURL_CA_BUNDLE` and `SSL_CERT_FILE`
@@ -6321,6 +6321,8 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
         (CONTAINER_CONFIG, "run --bundle /tmp/bundle", "system"),
         (CONTAINER_CONFIG, "run -d --bundle /tmp/bundle", "system"),
         (CERT_DIR_MOUNT_CONFIG, CREATE, "system nostore"),
+        (OWN_STORE_CONFIG, "create -b=/tmp/bundle", "pkionly"),
+        (CERT_DIR_MOUNT_CONFIG, CREATE, "pki nostore"),
     ];
     let outputs = runc_create(name, allow_policy(true, &["example.com"]), &cases).await;
 
@@ -6374,9 +6376,11 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
     // Other runc commands leave the config alone.
     let start = runc_args("start --bundle /tmp/bundle");
     assert_eq!(lines_of(&outputs[4].0), unchanged_container(&start));
-    // A foreground `run`, as BuildKit runs build steps, gets the same edits, passes on runc's
-    // exit code and removes the mount points runc created before the step's layer is saved.
+    // A foreground `run`, as BuildKit runs build steps, gets the same edits except the file in
+    // the certificate directory, which steps that rebuild it can't remove, passes on runc's exit
+    // code and removes the mount points runc created before the step's layer is saved.
     let mut ran = trusting.clone();
+    ran.retain(|line| !line.contains("firebrick-cas.pem") && line != "merged:");
     ran[0] = runc_args("run --bundle /tmp/bundle");
     ran.insert(1, "exit 3".to_string());
     assert_eq!(lines_of(&outputs[5].0), ran);
@@ -6394,6 +6398,10 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
         format!("{bundle} {bundle} {options}"),
     ];
     assert_eq!(lines_of(&outputs[7].0), mounted_dir);
+    // An image with only `/etc/pki/tls/certs` gets the CAs there.
+    assert_eq!(lines_of(&outputs[8].0), own_store);
+    // A mount over the symlink to the certificate directory covers the directory too.
+    assert_eq!(lines_of(&outputs[9].0), mounted_dir);
 }
 
 #[tokio::test]

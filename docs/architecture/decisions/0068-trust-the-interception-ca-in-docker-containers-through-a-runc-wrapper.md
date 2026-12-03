@@ -57,12 +57,14 @@ arguments:
   container sees them, so it never reads a file of the VM the container doesn't
   have. When the container has no such file, the variable points at
   `/etc/firebrick/ca-certificates.crt` instead.
-- It mounts the CA read-only as `firebrick-cas.pem` in the image's certificate
-  directory, `/etc/ssl/certs` or `/etc/pki/tls/certs`, unless a mount covers it.
-  Go loads every file there besides the system bundle, so Go programs that never
-  see the variables, such as `containerd`, which systemd starts in a kind node,
-  trust the CA too. A file of its own doesn't stop a container from rebuilding
-  the system bundle.
+- For a container, but not a build step, it mounts the CA read-only as
+  `firebrick-cas.pem` in the image's certificate directory, `/etc/ssl/certs` or
+  `/etc/pki/tls/certs`, unless a mount covers it. Go loads every file there
+  besides the system bundle, so Go programs that never see the variables, such
+  as `containerd`, which systemd starts in a kind node, trust the CA too. A file
+  of its own doesn't stop a container from rebuilding the system bundle. Build
+  steps get the variables, and a mount point in the directory would make a step
+  that empties it fail and leave a hash link to it in the image.
 - It mounts the Java trust store at `/etc/firebrick/firebrick.p12` when fbkd has
   built it, and adds it to `JAVA_TOOL_OPTIONS`, after the container's own
   options, unless they set `-Djavax.net.ssl.trustStore=` themselves.
@@ -92,9 +94,13 @@ through unchanged.
   `docker buildx create --driver docker-container`, runs its own runc and
   doesn't.
 - A container that Docker starts keeps the empty mount points in its writable
-  layer, so `docker diff` lists `/etc/firebrick` and `docker commit` saves it.
+  layer, so `docker diff` lists `/etc/firebrick` and
+  `/etc/ssl/certs/firebrick-cas.pem`, and `docker commit` saves them.
+- A container can't remove `firebrick-cas.pem` from its certificate directory;
+  emptying the directory fails with `EBUSY`.
 - Programs with a built-in CA store, or that read only the image's system bundle
-  and ignore the variables, still fail, unless they are written in Go.
+  and ignore the variables, still fail, unless they are written in Go and the
+  image has a certificate directory that no volume covers.
 - Containers that a runtime inside a container starts, such as the pods of a
   kind cluster, don't trust the CA, because that runtime uses its own runc.
 - Every container start runs a Python script in front of runc, also without TLS

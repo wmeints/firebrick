@@ -18,10 +18,11 @@ with the same arguments; "the CAs" below are the contents of the files that exis
 - A CA variable the image or `docker run -e` sets keeps its value, and a copy of the file it
   names, from the image or from a mount, with the CAs appended is mounted read-only over that
   file. When the container has no such file, the variable points at /etc/firebrick instead.
-- It mounts the CAs read-only as firebrick-cas.pem in the image's certificate directory,
-  /etc/ssl/certs or /etc/pki/tls/certs, unless a mount covers it. Go loads every file there,
-  so programs that never see the variables trust the CAs too, such as containerd, which
-  systemd starts without them in a kind node.
+- For a container, but not a build step, it mounts the CAs read-only as firebrick-cas.pem in
+  the image's certificate directory, /etc/ssl/certs or /etc/pki/tls/certs, unless a mount
+  covers it. Go loads every file there, so programs that never see the variables trust the
+  CAs too, such as containerd, which systemd starts without them in a kind node. A build step
+  gets the variables, and a mount point there would break steps that rebuild the directory.
 - It mounts the Java trust store fbkd builds, when it exists, at /etc/firebrick/firebrick.p12
   and adds it to JAVA_TOOL_OPTIONS, unless that sets a store of its own.
 
@@ -151,8 +152,19 @@ def cert_dir(config, rootfs):
     for path in CERT_DIRS:
         directory = rootfs_path(rootfs, path)
         if directory and os.path.isdir(os.path.join(rootfs, directory.lstrip("/"))):
-            return None if covering_mount(config["mounts"], directory) else directory
+            return None if mounted_over(config, rootfs, directory) else directory
     return None
+
+
+def mounted_over(config, rootfs, path):
+    """Returns whether one of Docker's mounts holds the resolved container path `path`, with
+    the symlinks in the mount's destination resolved in the image, as runc does. A destination
+    with a symlink loop counts as the root, so it holds every path."""
+    for entry in config["mounts"]:
+        destination = rootfs_path(rootfs, entry.get("destination") or "/") or "/"
+        if path == destination or path.startswith(destination.rstrip("/") + "/"):
+            return True
+    return False
 
 
 def covering_mount(mounts, path):
@@ -237,9 +249,9 @@ def read_ca(path):
     return contents if contents.endswith(b"\n") or not contents else contents + b"\n"
 
 
-def trust_ca(config, bundle):
-    """Adds the mounts and variables that let the container trust the CAs, and
-    returns the paths runc creates in the root filesystem to mount them at."""
+def trust_ca(config, bundle, build):
+    """Adds the mounts and variables that let the container, or the `build` step, trust the
+    CAs, and returns the paths runc creates in the root filesystem to mount them at."""
     config.setdefault("mounts", [])
     env = config.setdefault("process", {}).setdefault("env", [])
     names = {var.partition("=")[0]: i for i, var in enumerate(env)}
@@ -255,7 +267,7 @@ def trust_ca(config, bundle):
         if path != CONTAINER_BUNDLE and not merger.merge(path):
             env[names[name]] = f"{name}={CONTAINER_BUNDLE}"
 
-    directory = cert_dir(config, merger.rootfs)
+    directory = None if build else cert_dir(config, merger.rootfs)
     if directory is not None:
         merger.add(CERT_DIR_FILE, merger.ca, f"{directory.rstrip('/')}/{CERT_DIR_FILE}")
 
@@ -272,13 +284,14 @@ def trust_ca(config, bundle):
     return list(dict.fromkeys(stub for paths in stubs for stub in paths))
 
 
-def edit(bundle):
-    """Edits the bundle's config.json in place, by replacing it with an edited copy, and
-    returns the paths runc creates in the root filesystem for the new mounts."""
+def edit(bundle, build):
+    """Edits the bundle's config.json for a container or a `build` step in place, by replacing
+    it with an edited copy, and returns the paths runc creates in the root filesystem for the
+    new mounts."""
     path = os.path.join(bundle, "config.json")
     with open(path) as file:
         config = json.load(file)
-    stubs = trust_ca(config, bundle)
+    stubs = trust_ca(config, bundle, build)
     with open(path + ".firebrick", "w") as file:
         json.dump(config, file)
     os.replace(path + ".firebrick", path)
@@ -312,17 +325,19 @@ def run_and_clean(args, stubs):
 def main():
     args = sys.argv[1:]
     command = command_of(args)
+    # BuildKit runs each `docker build` step with a foreground `runc run` and saves the root
+    # filesystem as the step's layer after it returns.
+    build = command is not None and command[0] == "run" and not {"-d", "--detach"} & set(command[1])
     stubs = []
     if command is not None and any(map(os.path.isfile, CAS)) and os.path.isfile(BUNDLE):
         # Whatever goes wrong, the container starts as it would without the wrapper.
         try:
-            stubs = edit(bundle_dir(command[1]))
+            stubs = edit(bundle_dir(command[1]), build)
         except Exception as err:
             print(f"firebrick-runc: the container doesn't trust the host's root CAs and the TLS "
                   f"interception CA: {err}", file=sys.stderr)
-    # BuildKit runs each `docker build` step with a foreground `runc run` and saves the root
-    # filesystem as the step's layer after it returns, so the stubs go before that.
-    if stubs and command[0] == "run" and not {"-d", "--detach"} & set(command[1]):
+    # The stubs go before BuildKit saves the step's layer.
+    if stubs and build:
         sys.exit(run_and_clean(args, stubs))
     os.execv(RUNC, [RUNC] + args)
 
