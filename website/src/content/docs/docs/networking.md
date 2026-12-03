@@ -112,12 +112,20 @@ these certificate authorities, and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
 that bundle gets them added; when the file doesn't exist, the variable points at
 Firebrick's bundle instead. When the sandbox has the Java trust store, Docker
 mounts it at `/etc/firebrick/firebrick.p12` and adds it to `JAVA_TOOL_OPTIONS`,
-unless the container sets a `-Djavax.net.ssl.trustStore=` of its own. `docker
-build` `RUN` steps trust them too, and the built image keeps none of this.
-`docker exec` sessions don't get the variables, and programs that read only the
-image's system bundle don't trust them. A sandbox on an older `firebrick-base`
-image gets this with `fbk upgrade`, which removes its Docker images and
-containers.
+unless the container sets a `-Djavax.net.ssl.trustStore=` of its own. When the
+image has a certificate directory that no volume covers, Docker also mounts
+these certificate authorities in it as `/etc/ssl/certs/firebrick-cas.pem`, or in
+`/etc/pki/tls/certs` on Fedora and RHEL, where Go programs find them without the
+variables, such as the `containerd` that pulls images in a kind node. `docker
+build` `RUN` steps trust them through the variables, and the built image keeps
+none of this. Pods in a [kind](https://kind.sigs.k8s.io/) cluster trust them
+too: Docker installs the same setup in each kind node, so the node gives every
+pod the bundle, the variables and the Java trust store. `docker exec` sessions
+don't get the variables, and programs other than Go ones that read only the
+image's system bundle don't trust them, nor do containers that another runtime
+inside a container starts, such as Docker in Docker or k3s. A sandbox on an
+older `firebrick-base` image gets this with `fbk upgrade`, which removes its
+Docker images and containers.
 
 ## Using an outbound proxy
 

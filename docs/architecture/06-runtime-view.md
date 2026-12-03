@@ -672,11 +672,49 @@ below is the contents of both files that exist, the interception CA first
    starts at the container's root filesystem and `..` stops there, so a link
    never leads to a file of the VM. When the container has no such file, or the
    variable has no value, it points at Firebrick's bundle instead.
-3. When fbkd has built the Java trust store, it mounts it read-only at
+3. For `create` and a detached `run`, it writes the CA to `firebrick-cas.pem` in
+   the container's bundle directory and mounts it read-only as
+   `firebrick-cas.pem` in the image's certificate directory, the first of
+   `/etc/ssl/certs` and `/etc/pki/tls/certs` that resolves to a directory. It
+   skips this when one of Docker's mounts covers the directory, with the
+   symlinks in the mount's destination resolved in the image as runc does,
+   because runc would create the file to mount at in the mount's source. Go
+   loads every file in these directories besides the system bundle, unless
+   `SSL_CERT_DIR` names others, so programs that never see the variables trust
+   the CA too, such as `containerd` in a kind node, which systemd starts without
+   the environment of the container's first process. OpenSSL looks certificates
+   in the directory up by hash and doesn't read the file. A foreground `run`, a
+   build step, doesn't get the file: the step's processes get the variables, and
+   a mount point in the directory would make a step that empties it fail with
+   `EBUSY` and leave a hash link to it in the image when
+   `update-ca-certificates` runs.
+4. When fbkd has built the Java trust store, it mounts it read-only at
    `/etc/firebrick/firebrick.p12` and adds
    `-Djavax.net.ssl.trustStore=/etc/firebrick/firebrick.p12
    -Djavax.net.ssl.trustStorePassword=changeit` to `JAVA_TOOL_OPTIONS`, after
    the container's own options, unless those set a trust store.
+5. For `create` and a detached `run` of a kind node, an image with
+   `/kind/version`, `/usr/local/sbin/runc` and `/usr/bin/python3`, it installs
+   itself as the node's runc, so the node's `containerd` starts the pods through
+   it and they get the steps above too. It mounts, in this order, because runc
+   mounts in order and resolves each source in the container's mount namespace:
+   - the image's `/usr/local/sbin` at `/usr/lib/firebrick-runc`, where the
+     script runs runc from when it exists. runc 1.2 and newer execs a sealed
+     copy of itself from an overlay on its own directory, which under a mount of
+     the file alone shows the empty mount point, so the whole directory moves;
+   - itself over `/usr/local/sbin/runc`;
+   - copies of `/.msb/tls/ca.pem`, `/.msb/tls/host-cas.pem` and the Java trust
+     store, written to `firebrick-node-<file>` in the bundle directory, at the
+     paths the script reads them from. fbkd replaces the trust store whenever a
+     client starts the sandbox, and runc can't mount a file whose mount source
+     was replaced into a pod, so the node gets copies that live as long as it
+     does.
+
+   The node already has Firebrick's bundle at
+   `/etc/firebrick/ca-certificates.crt` from step 1, which the script in the
+   node uses when a pod's image has no system bundle. A kind node that the
+   script in a node creates, kind in kind, has no script to mount and is left
+   alone.
 
 For a foreground `run`, the script runs runc as a child process, passes on the
 signals it gets and runc's exit code, and then removes the empty files and
@@ -698,6 +736,10 @@ in the VM.
 - `docker exec` sessions get the mounts, but not the variables. A builder of
   another driver, such as `docker buildx create --driver docker-container`, runs
   its own runc, so its build steps don't trust the CA.
+- A container runtime inside a container other than a kind node's, such as
+  Docker in Docker or k3s, starts its containers with its own runc, so they
+  don't trust the CA, although Go runtimes pull their images. A failed edit in a
+  kind node ends up in the node's `containerd` log.
 
 ### Setting environment variables
 

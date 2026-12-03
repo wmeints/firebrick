@@ -6093,12 +6093,17 @@ const RUNC_WRAPPER: &[u8] = include_bytes!("../../../image/firebrick-runc");
 /// `$1` as a container's `config.json` and runs the wrapper with the runc command `$2` on it.
 /// The container's root filesystem has its own CA bundle at `/cacert.pem`, an absolute symlink
 /// to it at `/link.pem`, and a relative symlink at `/escape.pem` that climbs to `/etc/hostname`,
-/// which only the VM has; with the `system` flag in `$3` it also has a system bundle. A volume
-/// with a CA bundle sits at `/tmp/volume`. The Java trust store exists unless `$3` has the
-/// `nostore` flag. Like the real runc, the fake creates the mount points in `/etc/firebrick` on
-/// `run`, and then it exits with 3. Prints the arguments runc got and its exit code unless it's
-/// 0, then the container's variables and mounts, or the file itself when it isn't JSON
-/// anymore, what each merged bundle holds before the CAs, and `stubs left` when the mount
+/// which only the VM has; with the `system` flag in `$3` it also has a system bundle in
+/// `/etc/ssl/certs`, with the `pki` flag `/etc/ssl/certs` is a symlink to an empty
+/// `/etc/pki/tls/certs`, as on Fedora, and with the `pkionly` flag it has only the latter. With
+/// the `kind` flag it is a kind node, with `/kind/version` and its runc at
+/// `/usr/local/sbin/runc`, and with the `python` flag it has `/usr/bin/python3`. A
+/// volume with a CA bundle sits at `/tmp/volume`. The Java trust store exists unless `$3` has
+/// the `nostore` flag. Like the real runc, the fake creates the mount points in `/etc/firebrick`
+/// on `run`, and then it exits with 3. Prints the arguments runc got and its exit code unless
+/// it's 0, then the container's variables and mounts, or the file itself when it isn't JSON
+/// anymore, what each merged bundle holds before the CAs, whether each copy for a kind node
+/// equals the file of the VM at its destination, and `stubs left` when the mount
 /// points are still there.
 const RUNC_CREATE_SCRIPT: &str = r#"set -e
 cat > /usr/local/sbin/firebrick-runc
@@ -6130,6 +6135,24 @@ case " $3 " in
   *" system "*)
     mkdir -p /tmp/bundle/rootfs/etc/ssl/certs
     printf 'SYSTEM CA' > /tmp/bundle/rootfs/etc/ssl/certs/ca-certificates.crt ;;
+esac
+case " $3 " in
+  *" pki "*)
+    mkdir -p /tmp/bundle/rootfs/etc/ssl /tmp/bundle/rootfs/etc/pki/tls/certs
+    ln -s ../pki/tls/certs /tmp/bundle/rootfs/etc/ssl/certs ;;
+  *" pkionly "*) mkdir -p /tmp/bundle/rootfs/etc/pki/tls/certs ;;
+esac
+case " $3 " in
+  *" kind "*)
+    mkdir -p /tmp/bundle/rootfs/kind /tmp/bundle/rootfs/usr/local/sbin
+    printf 'v1.34.0' > /tmp/bundle/rootfs/kind/version
+    printf 'NODE RUNC' > /tmp/bundle/rootfs/usr/local/sbin/runc ;;
+esac
+case " $3 " in
+  *" python "*)
+    mkdir -p /tmp/bundle/rootfs/usr/bin
+    printf 'PYTHON' > /tmp/bundle/rootfs/usr/bin/python3.11
+    ln -s python3.11 /tmp/bundle/rootfs/usr/bin/python3 ;;
 esac
 printf '%s' "$1" > /tmp/bundle/config.json
 code=0
@@ -6172,8 +6195,11 @@ for var in config["process"]["env"]:
     print(var)
 for mount in config.get("mounts", []):
     print(mount["source"], mount["destination"], ",".join(mount["options"]))
-    if mount["source"].startswith("/tmp/bundle/"):
+    if mount["source"].startswith("/tmp/bundle/firebrick-ca"):
         print("merged:", own_part(open(mount["source"]).read()))
+    if mount["source"].startswith("/tmp/bundle/firebrick-node-"):
+        same = open(mount["source"], "rb").read() == open(mount["destination"], "rb").read()
+        print("copy:", "same" if same else "different")
 PY
 [ ! -e /tmp/bundle/rootfs/etc/firebrick ] || echo "stubs left"
 "#;
@@ -6190,6 +6216,13 @@ const OWN_STORE_CONFIG: &str = r#"{"root":{"path":"rootfs"},"process":{"env":["J
 /// bundle in it, `CURL_CA_BUNDLE` naming a file the volume doesn't have, a
 /// `REQUESTS_CA_BUNDLE` without a value, and no `JAVA_TOOL_OPTIONS`.
 const VOLUME_CONFIG: &str = r#"{"root":{"path":"rootfs"},"process":{"env":["SSL_CERT_FILE=/certs/ca.pem","CURL_CA_BUNDLE=/certs/missing.pem","REQUESTS_CA_BUNDLE"]},"mounts":[{"destination":"/certs","type":"bind","source":"/tmp/volume","options":["rbind"]}]}"#;
+
+/// A container's config with `/tmp/volume` mounted over its certificate directory and no
+/// variables.
+const CERT_DIR_MOUNT_CONFIG: &str = r#"{"root":{"path":"rootfs"},"process":{"env":[]},"mounts":[{"destination":"/etc/ssl/certs","type":"bind","source":"/tmp/volume","options":["rbind"]}]}"#;
+
+/// A container's config without variables or mounts.
+const NODE_CONFIG: &str = r#"{"root":{"path":"rootfs"},"process":{"env":[]},"mounts":[]}"#;
 
 /// The trust store options the wrapper adds to a container's `JAVA_TOOL_OPTIONS`.
 const CONTAINER_STORE_OPTIONS: &str = "-Djavax.net.ssl.trustStore=/etc/firebrick/firebrick.p12 \
@@ -6289,6 +6322,10 @@ fn trusting_container(args: &str) -> Vec<String> {
         "merged: SYSTEM CA".to_string(),
         format!("/tmp/bundle/firebrick-ca-1.pem /cacert.pem {options}"),
         "merged: IMAGE CA".to_string(),
+        // Programs that ignore the variables, such as containerd that systemd starts in a kind
+        // node, find the CAs in the certificate directory, where Go loads every file.
+        format!("/tmp/bundle/firebrick-cas.pem /etc/ssl/certs/firebrick-cas.pem {options}"),
+        "merged:".to_string(),
         format!("/etc/ssl/certs/java/firebrick.p12 /etc/firebrick/firebrick.p12 {options}"),
     ]
 }
@@ -6299,11 +6336,17 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
     let cases = [
         (CONTAINER_CONFIG, CREATE, "system"),
         ("not json", CREATE, ""),
-        (OWN_STORE_CONFIG, "create -b=/tmp/bundle", ""),
+        (OWN_STORE_CONFIG, "create -b=/tmp/bundle", "pki"),
         (VOLUME_CONFIG, "create -b /tmp/bundle", "nostore"),
         (CONTAINER_CONFIG, "start --bundle /tmp/bundle", ""),
         (CONTAINER_CONFIG, "run --bundle /tmp/bundle", "system"),
         (CONTAINER_CONFIG, "run -d --bundle /tmp/bundle", "system"),
+        (CERT_DIR_MOUNT_CONFIG, CREATE, "system nostore"),
+        (OWN_STORE_CONFIG, "create -b=/tmp/bundle", "pkionly"),
+        (CERT_DIR_MOUNT_CONFIG, CREATE, "pki nostore"),
+        (NODE_CONFIG, CREATE, "kind python"),
+        (NODE_CONFIG, CREATE, "kind"),
+        (NODE_CONFIG, "run --bundle /tmp/bundle", "kind python"),
     ];
     let outputs = runc_create(name, allow_policy(true, &["example.com"]), &cases).await;
 
@@ -6324,8 +6367,9 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
         "{}",
         outputs[1].1
     );
-    // Without a system bundle in the image, Firebrick's bundle is the guest's, and a trust store
-    // of the container's own wins.
+    // Without a system bundle in the image, Firebrick's bundle is the guest's, a trust store of
+    // the container's own wins, and the CAs go in the directory a symlinked certificate
+    // directory points at.
     let own_store = [
         runc_args("create -b=/tmp/bundle"),
         "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/own.p12".to_string(),
@@ -6334,6 +6378,8 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
         format!("CURL_CA_BUNDLE={bundle}"),
         format!("NODE_EXTRA_CA_CERTS={bundle}"),
         guest_bundle.clone(),
+        format!("/tmp/bundle/firebrick-cas.pem /etc/pki/tls/certs/firebrick-cas.pem {options}"),
+        "merged:".to_string(),
         store,
     ];
     assert_eq!(lines_of(&outputs[2].0), own_store);
@@ -6354,14 +6400,68 @@ async fn runc_wrapper_lets_containers_trust_the_tls_interception_ca() {
     // Other runc commands leave the config alone.
     let start = runc_args("start --bundle /tmp/bundle");
     assert_eq!(lines_of(&outputs[4].0), unchanged_container(&start));
-    // A foreground `run`, as BuildKit runs build steps, gets the same edits, passes on runc's
-    // exit code and removes the mount points runc created before the step's layer is saved.
+    // A foreground `run`, as BuildKit runs build steps, gets the same edits except the file in
+    // the certificate directory, which steps that rebuild it can't remove, passes on runc's exit
+    // code and removes the mount points runc created before the step's layer is saved.
     let mut ran = trusting.clone();
+    ran.retain(|line| !line.contains("firebrick-cas.pem") && line != "merged:");
     ran[0] = runc_args("run --bundle /tmp/bundle");
     ran.insert(1, "exit 3".to_string());
     assert_eq!(lines_of(&outputs[5].0), ran);
     // A detached container still uses them.
     assert_eq!(lines_of(&outputs[6].0).last(), Some(&"stubs left"));
+    // A certificate directory in a mount gets no CAs, so runc doesn't create a file in the
+    // mount's source.
+    let mounted_dir = [
+        runc_args(CREATE),
+        format!("SSL_CERT_FILE={bundle}"),
+        format!("REQUESTS_CA_BUNDLE={bundle}"),
+        format!("CURL_CA_BUNDLE={bundle}"),
+        format!("NODE_EXTRA_CA_CERTS={bundle}"),
+        "/tmp/volume /etc/ssl/certs rbind".to_string(),
+        format!("{bundle} {bundle} {options}"),
+    ];
+    assert_eq!(lines_of(&outputs[7].0), mounted_dir);
+    // An image with only `/etc/pki/tls/certs` gets the CAs there.
+    assert_eq!(lines_of(&outputs[8].0), own_store);
+    // A mount over the symlink to the certificate directory covers the directory too.
+    assert_eq!(lines_of(&outputs[9].0), mounted_dir);
+    // A kind node runs its pods through the wrapper too: the directory with the node's own runc
+    // is mounted where the wrapper runs it from before the wrapper covers it, and the node gets
+    // copies of the CAs and the Java trust store at the paths of the VM, which outlive fbkd
+    // replacing them. The host's root CAs depend on the host, so they are left out.
+    let store_path = "/etc/ssl/certs/java/firebrick.p12";
+    let kind_node = [
+        runc_args(CREATE),
+        format!("SSL_CERT_FILE={bundle}"),
+        format!("REQUESTS_CA_BUNDLE={bundle}"),
+        format!("CURL_CA_BUNDLE={bundle}"),
+        format!("NODE_EXTRA_CA_CERTS={bundle}"),
+        format!("JAVA_TOOL_OPTIONS={CONTAINER_STORE_OPTIONS}"),
+        format!("{bundle} {bundle} {options}"),
+        format!("{store_path} /etc/firebrick/firebrick.p12 {options}"),
+        format!("/tmp/bundle/rootfs/usr/local/sbin /usr/lib/firebrick-runc {options}"),
+        format!("/usr/local/sbin/firebrick-runc /usr/local/sbin/runc {options}"),
+        format!("/tmp/bundle/firebrick-node-ca.pem /.msb/tls/ca.pem {options}"),
+        "copy: same".to_string(),
+        format!("/tmp/bundle/firebrick-node-firebrick.p12 {store_path} {options}"),
+        "copy: same".to_string(),
+    ];
+    let all_lines = lines_of(&outputs[10].0);
+    let host_cas = all_lines
+        .iter()
+        .position(|line| line.contains(" /.msb/tls/host-cas.pem "));
+    let node_lines: Vec<&str> = all_lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| host_cas.is_none_or(|at| *i != at && *i != at + 1))
+        .map(|(_, line)| *line)
+        .collect();
+    assert_eq!(node_lines, kind_node);
+    // Without python3 in the node, or in a build step, the node's runc stays.
+    for output in &outputs[11..] {
+        assert!(!output.0.contains("/usr/local/sbin/runc"), "{}", output.0);
+    }
 }
 
 #[tokio::test]

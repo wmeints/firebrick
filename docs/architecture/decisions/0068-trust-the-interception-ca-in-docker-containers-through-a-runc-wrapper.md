@@ -57,9 +57,26 @@ arguments:
   container sees them, so it never reads a file of the VM the container doesn't
   have. When the container has no such file, the variable points at
   `/etc/firebrick/ca-certificates.crt` instead.
+- For a container, but not a build step, it mounts the CA read-only as
+  `firebrick-cas.pem` in the image's certificate directory, `/etc/ssl/certs` or
+  `/etc/pki/tls/certs`, unless a mount covers it. Go loads every file there
+  besides the system bundle, so Go programs that never see the variables, such
+  as `containerd`, which systemd starts in a kind node, trust the CA too. A file
+  of its own doesn't stop a container from rebuilding the system bundle. Build
+  steps get the variables, and a mount point in the directory would make a step
+  that empties it fail and leave a hash link to it in the image.
 - It mounts the Java trust store at `/etc/firebrick/firebrick.p12` when fbkd has
   built it, and adds it to `JAVA_TOOL_OPTIONS`, after the container's own
   options, unless they set `-Djavax.net.ssl.trustStore=` themselves.
+- In a kind node, an image with `/kind/version`, `/usr/local/sbin/runc` and
+  `/usr/bin/python3`, it installs itself as the node's runc, so the pods the
+  node's `containerd` starts get all of the above too. It mounts the node's
+  `/usr/local/sbin` at `/usr/lib/firebrick-runc`, where it runs runc from, then
+  itself over `/usr/local/sbin/runc`, and copies of the CA files and the Java
+  trust store at the paths it reads them from. kind's `containerd` has no other
+  hook that reaches every pod without editing its configuration, and its base
+  runtime spec can't add the CAs to the bundles a pod's image names. The check
+  for kind's marker keeps the wrapper out of other images that ship runc.
 
 runc creates the files and directories it mounts at, such as `/etc/firebrick`,
 in the root filesystem. For a foreground `run`, which BuildKit uses, the script
@@ -86,9 +103,18 @@ through unchanged.
   `docker buildx create --driver docker-container`, runs its own runc and
   doesn't.
 - A container that Docker starts keeps the empty mount points in its writable
-  layer, so `docker diff` lists `/etc/firebrick` and `docker commit` saves it.
+  layer, so `docker diff` lists `/etc/firebrick` and
+  `/etc/ssl/certs/firebrick-cas.pem`, and `docker commit` saves them.
+- A container can't remove `firebrick-cas.pem` from its certificate directory;
+  emptying the directory fails with `EBUSY`.
 - Programs with a built-in CA store, or that read only the image's system bundle
-  and ignore the variables, still fail.
+  and ignore the variables, still fail, unless they are written in Go and the
+  image has a certificate directory that no volume covers.
+- Pods in a kind cluster trust the CA. Containers that another runtime inside a
+  container starts, such as Docker in Docker or k3s, don't, because that runtime
+  uses its own runc, and neither do pods of a kind node image without python3.
+- A kind node gets `/usr/lib/firebrick-runc`, `/.msb/tls` and the trust store as
+  mount points in its writable layer.
 - Every container start runs a Python script in front of runc, also without TLS
   interception.
 - A sandbox on an older default `firebrick-base` image gets the wrapper with
