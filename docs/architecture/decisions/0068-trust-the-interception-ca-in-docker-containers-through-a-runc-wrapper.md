@@ -68,6 +68,15 @@ arguments:
 - It mounts the Java trust store at `/etc/firebrick/firebrick.p12` when fbkd has
   built it, and adds it to `JAVA_TOOL_OPTIONS`, after the container's own
   options, unless they set `-Djavax.net.ssl.trustStore=` themselves.
+- In a kind node, an image with `/kind/version`, `/usr/local/sbin/runc` and
+  `/usr/bin/python3`, it installs itself as the node's runc, so the pods the
+  node's `containerd` starts get all of the above too. It mounts the node's
+  `/usr/local/sbin` at `/usr/lib/firebrick-runc`, where it runs runc from, then
+  itself over `/usr/local/sbin/runc`, and copies of the CA files and the Java
+  trust store at the paths it reads them from. kind's `containerd` has no other
+  hook that reaches every pod without editing its configuration, and its base
+  runtime spec can't add the CAs to the bundles a pod's image names. The check
+  for kind's marker keeps the wrapper out of other images that ship runc.
 
 runc creates the files and directories it mounts at, such as `/etc/firebrick`,
 in the root filesystem. For a foreground `run`, which BuildKit uses, the script
@@ -101,8 +110,11 @@ through unchanged.
 - Programs with a built-in CA store, or that read only the image's system bundle
   and ignore the variables, still fail, unless they are written in Go and the
   image has a certificate directory that no volume covers.
-- Containers that a runtime inside a container starts, such as the pods of a
-  kind cluster, don't trust the CA, because that runtime uses its own runc.
+- Pods in a kind cluster trust the CA. Containers that another runtime inside a
+  container starts, such as Docker in Docker or k3s, don't, because that runtime
+  uses its own runc, and neither do pods of a kind node image without python3.
+- A kind node gets `/usr/lib/firebrick-runc`, `/.msb/tls` and the trust store as
+  mount points in its writable layer.
 - Every container start runs a Python script in front of runc, also without TLS
   interception.
 - A sandbox on an older default `firebrick-base` image gets the wrapper with

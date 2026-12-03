@@ -25,6 +25,11 @@ with the same arguments; "the CAs" below are the contents of the files that exis
   gets the variables, and a mount point there would break steps that rebuild the directory.
 - It mounts the Java trust store fbkd builds, when it exists, at /etc/firebrick/firebrick.p12
   and adds it to JAVA_TOOL_OPTIONS, unless that sets a store of its own.
+- For a kind node with python3, it installs itself as the node's runc, so the node's
+  containerd starts the pods through it and they trust the CAs too: it mounts the directory
+  with the node's own runc at /usr/lib/firebrick-runc, where it runs runc from when that
+  exists, itself over the node's runc, and copies of the CA files and the Java trust store at
+  the paths it reads them from.
 
 A foreground `run`, which BuildKit uses for build steps, runs runc as a child and then removes
 the empty files and directories runc created to mount at, so they don't end up in the image. A
@@ -39,6 +44,14 @@ import subprocess
 import sys
 
 RUNC = "/usr/bin/runc"
+# Where a kind node has the directory with its own runc, which runs instead of RUNC there.
+NODE_RUNC_DIR = "/usr/lib/firebrick-runc"
+# This script in the VM, which a kind node gets as its runc.
+WRAPPER = "/usr/local/sbin/firebrick-runc"
+# What a kind node image has: its marker, the runc its containerd runs, and python3.
+KIND_MARKER = "/kind/version"
+NODE_RUNC = "/usr/local/sbin/runc"
+NODE_PYTHON = "/usr/bin/python3"
 # The interception CA and the host's root CAs, in the order they are appended.
 CAS = ("/.msb/tls/ca.pem", "/.msb/tls/host-cas.pem")
 # Firebrick's bundle in the VM: the VM's system bundle with the CAs, which fbkd writes at boot.
@@ -154,6 +167,32 @@ def cert_dir(config, rootfs):
         if directory and os.path.isdir(os.path.join(rootfs, directory.lstrip("/"))):
             return None if mounted_over(config, rootfs, directory) else directory
     return None
+
+
+def install_in_kind_node(merger):
+    """Makes this script the runc of a kind node with python3, so the pods it starts trust the
+    CAs too. Leaves another image alone, and a kind node when the VM has no script to mount, as
+    in a kind node itself.
+
+    runc mounts in order and resolves a source in the container's mount namespace, so the
+    directory with the node's own runc is mounted before the script covers it. runc 1.2 and
+    newer execs a sealed copy of itself from an overlay on its directory, which would show the
+    empty mount point under a mount of the file alone. The node gets copies of the CA files and
+    the Java trust store, which live as long as the node: fbkd replaces the store whenever a
+    client starts the sandbox, and a mount of a replaced file can't be mounted into a pod."""
+    rootfs = merger.rootfs
+    marker, runc, python = (rootfs_file(rootfs, path) for path in (KIND_MARKER, NODE_RUNC,
+                                                                   NODE_PYTHON))
+    if None in (marker, runc, python) or not os.path.isfile(WRAPPER):
+        return
+    directory, name = os.path.split(runc)
+    if name != "runc":
+        return
+    merger.mounts += [mount(os.path.join(rootfs, directory.lstrip("/")), NODE_RUNC_DIR),
+                      mount(WRAPPER, runc)]
+    for path in (p for p in CAS + (STORE,) if os.path.isfile(p)):
+        with open(path, "rb") as file:
+            merger.add(f"firebrick-node-{os.path.basename(path)}", file.read(), path)
 
 
 def mounted_over(config, rootfs, path):
@@ -279,6 +318,8 @@ def trust_ca(config, bundle, build):
         else:
             env.append(f"{JAVA_VAR}={with_java_options('')}")
 
+    if not build:
+        install_in_kind_node(merger)
     config["mounts"].extend(merger.mounts)
     stubs = (stubs_of(merger.rootfs, entry["destination"]) for entry in merger.mounts)
     return list(dict.fromkeys(stub for paths in stubs for stub in paths))
@@ -311,10 +352,16 @@ def remove_stubs(stubs):
             pass
 
 
+def real_runc():
+    """Returns the runc this script stands in for: the node's own in a kind node, or RUNC."""
+    node_runc = os.path.join(NODE_RUNC_DIR, "runc")
+    return node_runc if os.path.isfile(node_runc) else RUNC
+
+
 def run_and_clean(args, stubs):
     """Runs runc until the container exits, passing on the signals the wrapper gets, removes
     the stubs and returns runc's exit code."""
-    child = subprocess.Popen([RUNC] + args)
+    child = subprocess.Popen([real_runc()] + args)
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(number, lambda received, _: child.send_signal(received))
     code = child.wait()
@@ -339,7 +386,7 @@ def main():
     # The stubs go before BuildKit saves the step's layer.
     if stubs and build:
         sys.exit(run_and_clean(args, stubs))
-    os.execv(RUNC, [RUNC] + args)
+    os.execv(real_runc(), [real_runc()] + args)
 
 
 main()

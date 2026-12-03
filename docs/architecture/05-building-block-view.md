@@ -1076,7 +1076,8 @@ adds:
   those CAs and the Java trust store into each container it creates, adds the
   CAs as a file to the image's certificate directory for Go programs, adds the
   CAs to bundles the container's CA variables name, and points the other CA
-  variables and `JAVA_TOOL_OPTIONS` at them. See
+  variables and `JAVA_TOOL_OPTIONS` at them. In a kind node it installs itself
+  as the node's runc, so the pods get the same. See
   [Trusting the host's root CAs and the interception CA in Docker containers](06-runtime-view.md#trusting-the-hosts-root-cas-and-the-interception-ca-in-docker-containers),
   [ADR 0068](decisions/0068-trust-the-interception-ca-in-docker-containers-through-a-runc-wrapper.md)
   and [ADR 0069](decisions/0069-trust-the-hosts-root-cas-in-every-sandbox.md).
