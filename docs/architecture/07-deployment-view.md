@@ -125,13 +125,38 @@ Platform (WHP) on Windows 11, where microsandbox's support is a preview. On
 Windows the runtime is `msb.exe` and `libkrunfw.dll`. `fbkd` embeds the runtime
 that matches the `microsandbox` crate it's built with (currently `0.7.16`). On
 startup it extracts that runtime when none is installed, and replaces an
-installed runtime with another version. See
+installed runtime that differs from it. See
 [ADR 0002](decisions/0002-embed-the-microsandbox-runtime-in-anvild.md).
 
-The guest kernel is part of `libkrunfw`, so its features follow the microsandbox
-release. It is built without module support and without `CONFIG_XFRM_USER`, so
-`NETLINK_XFRM` sockets, and with them Cilium and IPsec tools, don't work in a
-sandbox (issue #316).
+The guest kernel is part of `libkrunfw`. The Linux releases embed Firebrick's
+own build of it: microsandbox's kernel with the options in
+`kernel/firebrick.config` that kind with Cilium or kube-proxy needs, such as
+`CONFIG_XFRM_USER`, the iptables `statistic` match, `CONFIG_CGROUP_NET_CLASSID`
+and BTF. The kernel has no module support, so a sandbox only has what is built
+in. The macOS and Windows releases keep microsandbox's kernel, which lacks these
+options, until a build for them has been tested by hand. See
+[ADR 0070](decisions/0070-build-the-guest-kernel-from-a-config-fragment.md).
+
+`scripts/kernel.sh` builds the runtime with that kernel:
+
+- `pin` prints the `microsandbox` version in `Cargo.lock`, the `libkrunfw`
+  commit that microsandbox's release tag pins in `vendor/libkrunfw`, and the
+  hash of the fragment and the script.
+- `libkrunfw <dir>` fetches `libkrunfw` at that commit, lets its Makefile
+  prepare the kernel sources, merges the fragment with the kernel's
+  `scripts/kconfig/merge_config.sh`, runs `make olddefconfig`, fails when an
+  option of the fragment was dropped, and builds the library into `<dir>`.
+- `runtime <dir>` downloads `msb-linux-<arch>` of the locked microsandbox
+  release into `<dir>` and checks it against the release's `checksums.sha256`.
+- `current <dir>` tells whether `<dir>` holds a library of the pinned commit and
+  the current fragment.
+
+The directory then holds the pair that microsandbox's build script embeds when
+`MSB_EMBED_ARTIFACTS_DIR` points at it, instead of the release bundle. A plain
+`cargo build` keeps microsandbox's kernel. `mise run kernel` builds the pair
+into `target/firebrick-runtime` in an `ubuntu:24.04` Docker container, and skips
+the kernel when it is current; on Linux, `mise run integration-tests` and `mise
+run install-dev` run it and set `MSB_EMBED_ARTIFACTS_DIR`.
 
 - The runtime, microsandbox's database (`db/msb.db`), its `config.json`, the
   images and the sandboxes live in firebrick's own microsandbox home,
@@ -162,11 +187,15 @@ sandbox (issue #316).
   runtime elsewhere.
 - Sandboxes that an earlier `fbkd` created in `~/.microsandbox` stay there.
   `fbkd` doesn't move or list them; remove them with `msb` if you want to.
-- `fbkd` reads the version from the `msb` binary without running it. A runtime
-  without version information predates it and counts as outdated, and so does an
-  `msb` in the microsandbox home whose version can't be read.
-- A runtime that `MSB_PATH` or `paths.msb` points to is never replaced. When its
-  version differs from the embedded one, `fbkd` refuses to start.
+- `fbkd` compares the runtime in the microsandbox home with the embedded one
+  byte for byte: it extracts the embedded archive into a temporary directory in
+  the home and compares both files. On any difference it reinstalls the embedded
+  runtime, so an upgrade replaces a stock `libkrunfw` of the same microsandbox
+  version, and a downgrade restores it.
+- A runtime that `MSB_PATH` or `paths.msb` points to is never replaced, and only
+  its version is checked. `fbkd` reads the version from the `msb` binary without
+  running it, and refuses to start when it differs from the embedded one or
+  can't be read.
 - A partial runtime (one of the two files missing) stops `fbkd` from starting.
   Remove both files to let `fbkd` reinstall the runtime.
 
@@ -220,14 +249,14 @@ checks, or the workflow file itself, changed. `workflow_dispatch` runs a
 workflow by hand. See
 [ADR 0036](decisions/0036-run-each-ci-workflow-only-for-the-changes-it-checks.md).
 
-| Change                                                                                   | Workflow          | Checks                                               |
-| ---------------------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------- |
-| `crates/**`, `Cargo.toml`, `Cargo.lock`, `.cargo/**`, `clippy.toml`, `mise.*`, `ci.yaml` | `ci.yaml`         | `cargo fmt`, clippy, unit tests, then the `vm-tests` |
-| `website/**`, `mise.*`, `website.yaml`                                                   | `website.yaml`    | The website's checks, build and end-to-end tests     |
-| `**/*.md`, `dprint.json`, `mise.*`, `markdown.yaml`                                      | `markdown.yaml`   | `dprint check`                                       |
-| `.github/workflows/**`, `mise.*`                                                         | `actionlint.yaml` | `actionlint`, with `shellcheck` on the `run` steps   |
-| `Dockerfile`, `image.yaml`                                                               | `image.yaml`      | Builds the `firebrick-base` image                    |
-| `audit.yaml`, and daily                                                                  | `audit.yaml`      | `cargo audit` against `Cargo.lock`                   |
+| Change                                                                                                                                    | Workflow          | Checks                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------- |
+| `crates/**`, `Cargo.toml`, `Cargo.lock`, `.cargo/**`, `clippy.toml`, `mise.*`, `kernel/**`, `scripts/kernel.sh`, `ci.yaml`, `kernel.yaml` | `ci.yaml`         | `cargo fmt`, clippy, unit tests, the guest kernel, then the `vm-tests` |
+| `website/**`, `mise.*`, `website.yaml`                                                                                                    | `website.yaml`    | The website's checks, build and end-to-end tests                       |
+| `**/*.md`, `dprint.json`, `mise.*`, `markdown.yaml`                                                                                       | `markdown.yaml`   | `dprint check`                                                         |
+| `.github/workflows/**`, `mise.*`                                                                                                          | `actionlint.yaml` | `actionlint`, with `shellcheck` on the `run` steps                     |
+| `Dockerfile`, `image.yaml`                                                                                                                | `image.yaml`      | Builds the `firebrick-base` image                                      |
+| `audit.yaml`, and daily                                                                                                                   | `audit.yaml`      | `cargo audit` against `Cargo.lock`                                     |
 
 `mise.toml` pins the Rust toolchain, Node, pnpm, dprint, actionlint, shellcheck
 and cargo-audit, and `mise.lock` records their checksums, so `mise.*` stands for
@@ -243,14 +272,30 @@ restores the dependencies the `check` job cached (`Swatinem/rust-cache` with a
 shared key) and compiles only `firebrick-daemon` again, for its `vm-tests`
 feature.
 
-Both jobs restore the microsandbox runtime in `/tmp/firebrick-msb/bin` and
-`/tmp/firebrick-msb/lib` from an `actions/cache` entry keyed on `Cargo.lock`,
-and date its files back before the first cargo command. The `microsandbox` build
-script installs the runtime into `MSB_HOME` and reruns when the runtime's files
-change. Cargo dates a build script run to when the run started, so a runtime the
-script installed looks changed to the next cargo command, which recompiles
-`microsandbox` and every crate that depends on it. Without the cached runtime,
-every step of a job recompiled them.
+The `kernel` job of `ci.yaml` calls the reusable workflow `kernel.yaml`, which
+builds the guest kernel from `kernel/firebrick.config` with `scripts/kernel.sh`
+for x86_64 and aarch64 Linux, each on a native runner, and uploads `msb` and
+`libkrunfw` as the artifact `msb-runtime-<target>`. It caches the library on the
+target, the pinned `libkrunfw` commit and the hash of the fragment and the
+script, so the kernel only builds again after a microsandbox upgrade or a change
+to the fragment. The `integration` job waits for it, downloads the x86_64 pair,
+and sets `MSB_EMBED_ARTIFACTS_DIR`, so the `vm-tests` boot the kernel that
+`fbkd` ships. The aarch64 kernel is built but not booted in CI. `release.yaml`
+calls the same workflow for the release tag and embeds the pair in the Linux
+packages. See
+[ADR 0070](decisions/0070-build-the-guest-kernel-from-a-config-fragment.md).
+
+The `check` job restores the microsandbox runtime in `/tmp/firebrick-msb/bin`
+and `/tmp/firebrick-msb/lib` from an `actions/cache` entry keyed on
+`Cargo.lock`, and dates its files back before the first cargo command. The
+`microsandbox` build script installs the runtime into `MSB_HOME` and reruns when
+the runtime's files change. Cargo dates a build script run to when the run
+started, so a runtime the script installed looks changed to the next cargo
+command, which recompiles `microsandbox` and every crate that depends on it.
+Without the cached runtime, every step of a job recompiled them. The
+`integration` job restores no runtime: its `MSB_EMBED_ARTIFACTS_DIR` reruns the
+build script anyway, which installs the pair into the empty `MSB_HOME`, and it
+runs a single cargo command.
 
 The `windows` job of `ci.yaml` checks the format, runs clippy and runs the unit
 tests on `windows-latest`, with a cache of its own and without the cached

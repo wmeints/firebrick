@@ -154,18 +154,26 @@ python3 -c 'import socket; socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 6).
 It prints nothing when the socket works, and fails with `OSError: [Errno 93]
 Protocol not supported` when it doesn't.
 
-The sandbox kernel comes with microsandbox. It's built without
-`CONFIG_XFRM_USER` and can't load modules, so nothing in the sandbox can turn it
-on.
+On Linux, firebrick ships its own sandbox kernel with the options that Kind
+needs with Cilium or with kube-proxy, so the socket works. `fbkd` installs that
+kernel when it starts, and `fbk` restarts a daemon of an older version for you.
+A running sandbox keeps the kernel it booted with, so if the check fails on
+Linux after an upgrade, restart the sandbox:
 
-Until a microsandbox release enables it, run Kind with its default network
-plugin, `kindnet`, instead of Cilium: remove `disableDefaultCNI: true` from the
-`networking` section of your Kind config, or create the cluster without a
-config:
+```sh
+fbk stop
+fbk start
+```
+
+On macOS and Windows the sandbox still runs microsandbox's kernel, which is
+built without `CONFIG_XFRM_USER` and can't load modules. There, run Kind with
+its default network plugin, `kindnet`, instead of Cilium: remove
+`disableDefaultCNI: true` from the `networking` section of your Kind config, or
+create the cluster without a config:
 
 ```sh
 kind create cluster
 ```
 
-Test Cilium-specific features outside the sandbox. Follow
-[issue #316](https://github.com/wmeints/firebrick/issues/316) for the fix.
+Follow [issue #325](https://github.com/wmeints/firebrick/issues/325) for macOS
+and Windows support.
