@@ -1979,7 +1979,11 @@ fn test_secret(name: &str) -> Secret {
     .unwrap()
 }
 
-/// Prints the environment variable in the sandbox and returns the output.
+/// Prints the environment variable in the sandbox and returns its value, without the line
+/// ending.
+///
+/// The terminal writes the value and its `\r\n` separately, and microsandbox sometimes reports
+/// the exit before the line ending, so the session output may lack it.
 async fn print_env(
     client: &mut SandboxManagementServiceClient<Channel>,
     sandbox: &str,
@@ -1988,7 +1992,7 @@ async fn print_env(
     let (output, code) = run_print_env(client, sandbox, var).await;
     assert_eq!(code, 0, "printenv {var} failed: {output:?}");
 
-    output
+    output.trim_end_matches(['\r', '\n']).to_string()
 }
 
 /// Runs `printenv` for the variable in the sandbox and returns its output and exit code.
@@ -2249,7 +2253,7 @@ async fn start_of_running_sandbox_keeps_its_env_and_reports_the_change() {
     assert!(changed.unwrap().env_pending_restart);
     // A request without env keeps the stored variables, so there is nothing to apply.
     assert!(!kept.unwrap().env_pending_restart);
-    assert_eq!(mode, "old\r\n");
+    assert_eq!(mode, "old");
 }
 
 /// What fbkd answers to a start whose env has the name of the test secret.
@@ -4572,7 +4576,7 @@ fn assert_upgraded_and_kept(
         "{:?}",
         after.secret
     );
-    assert_eq!(after.greeting, "$HOME\r\n");
+    assert_eq!(after.greeting, "$HOME");
 }
 
 /// Returns the labels with the image label set to the image, as an upgrade to it leaves them.
