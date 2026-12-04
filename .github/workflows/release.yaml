@@ -27,8 +27,17 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  # Builds the guest kernel with kernel/firebrick.config for the Linux targets (ADR 0070).
+  kernel:
+    name: Kernel
+    uses: ./.github/workflows/kernel.yaml
+    # A workflow call runs on main, so build the kernel of the tag, like the packages.
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+
   package:
     name: Package ${{ matrix.target }}
+    needs: kernel
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -72,6 +81,20 @@ jobs:
             echo "::error::Tag $TAG doesn't match the workspace version v$version"
             exit 1
           fi
+
+      # fbkd embeds msb with Firebrick's kernel through MSB_EMBED_ARTIFACTS_DIR. macOS and Windows keep
+      # microsandbox's kernel until their builds are tested by hand (#325). Artifacts lose the executable bit.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: runner.os == 'Linux'
+        with:
+          name: msb-runtime-${{ matrix.target }}
+          path: ${{ runner.temp }}/firebrick-runtime
+
+      - name: Use the Firebrick kernel
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x "$RUNNER_TEMP/firebrick-runtime/msb"
+          echo "MSB_EMBED_ARTIFACTS_DIR=$RUNNER_TEMP/firebrick-runtime" >> "$GITHUB_ENV"
 
       - name: Build
         run: cargo build --release --locked --bin fbk --bin fbkd

@@ -1,8 +1,8 @@
 name: CI
 
 # Build and test the crates when the Rust sources, the Cargo configuration, the
-# pinned toolchain or this workflow change. markdown.yaml and actionlint.yaml
-# check the rest of the repository.
+# pinned toolchain, the guest kernel (kernel.yaml) or this workflow change.
+# markdown.yaml and actionlint.yaml check the rest of the repository.
 on:
   push:
     branches: [main]
@@ -14,7 +14,10 @@ on:
       - clippy.toml
       - mise.toml
       - mise.lock
+      - kernel/**
+      - scripts/kernel.sh
       - .github/workflows/ci.yaml
+      - .github/workflows/kernel.yaml
   pull_request:
     branches: [main]
     paths:
@@ -25,7 +28,10 @@ on:
       - clippy.toml
       - mise.toml
       - mise.lock
+      - kernel/**
+      - scripts/kernel.sh
       - .github/workflows/ci.yaml
+      - .github/workflows/kernel.yaml
   workflow_dispatch:
 
 # Cancel superseded PR runs, but build every commit on main.
@@ -123,9 +129,15 @@ jobs:
       - name: Unit tests
         run: cargo test --workspace
 
+  # Builds the guest kernel with kernel/firebrick.config, so the integration
+  # tests boot the kernel fbkd ships (ADR 0070).
+  kernel:
+    name: Kernel
+    uses: ./.github/workflows/kernel.yaml
+
   integration:
     name: Integration tests (microVMs)
-    needs: check
+    needs: [check, kernel]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -150,20 +162,20 @@ jobs:
           shared-key: workspace
           save-if: false
 
-      # See the check job: a runtime installed by the build script would
-      # recompile microsandbox.
-      - name: Restore the microsandbox runtime
-        id: msb-runtime
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: |
-            /tmp/firebrick-msb/bin
-            /tmp/firebrick-msb/lib
-          key: msb-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          name: msb-runtime-x86_64-unknown-linux-gnu
+          path: ${{ runner.temp }}/firebrick-runtime
 
-      - name: Date the microsandbox runtime before the cached builds
-        if: steps.msb-runtime.outputs.cache-hit == 'true'
-        run: find /tmp/firebrick-msb/bin /tmp/firebrick-msb/lib -exec touch -h -d 2000-01-01 {} +
+      # Embeds msb and the kernel in fbkd. Unlike the check job, this job
+      # restores no microsandbox runtime: the changed MSB_EMBED_ARTIFACTS_DIR
+      # reruns microsandbox's build script anyway, which installs the pair into
+      # the empty MSB_HOME. fbkd's runtime check would replace a stock libkrunfw
+      # left there all the same. Artifacts lose the executable bit of msb.
+      - name: Use the Firebrick kernel
+        run: |
+          chmod +x "$RUNNER_TEMP/firebrick-runtime/msb"
+          echo "MSB_EMBED_ARTIFACTS_DIR=$RUNNER_TEMP/firebrick-runtime" >> "$GITHUB_ENV"
 
       # The network log tests need the per-user runtime directory, which a runner
       # without a login session may not have.

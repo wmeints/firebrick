@@ -25,9 +25,46 @@ run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
 description = "Run the unit tests"
 run = "cargo test --workspace"
 
+[tasks.kernel]
+description = "Build the microsandbox runtime with Firebrick's guest kernel into target/firebrick-runtime"
+# Builds in a container, so the host needs only Docker; skipped when the kernel
+# in target/firebrick-runtime is current (ADR 0070). Linux only.
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+out=target/firebrick-runtime
+if ! scripts/kernel.sh current "$out"; then
+  mkdir -p target
+  docker run --rm -v "$PWD:/work" -w / -e OWNER="$(id -u):$(id -g)" \
+    ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 \
+    bash -c '
+      set -euo pipefail
+      trap "chown -R \"\$OWNER\" /work/target/kernel /work/target/firebrick-runtime" EXIT
+      apt-get update -qq
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq make gcc bc bison flex \
+        libelf-dev python3-pyelftools dwarves curl patch git ca-certificates cpio xz-utils >/dev/null
+      /work/scripts/kernel.sh libkrunfw /work/target/firebrick-runtime
+    '
+fi
+scripts/kernel.sh runtime "$out"
+'''
+
 [tasks.integration-tests]
 description = "Run the integration tests that boot real microsandbox VMs"
-run = "cargo test -p firebrick-daemon --features vm-tests"
+# On Linux the tests run against Firebrick's guest kernel, which the kernel
+# vm-test checks for. They get a microsandbox home of their own: fbkd replaces
+# a runtime that differs from its own, so a concurrent run with microsandbox's
+# kernel in the shared home would swap the kernel under these tests.
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$(uname -s)" = Linux ]; then
+  mise run kernel
+  export MSB_EMBED_ARTIFACTS_DIR="$PWD/target/firebrick-runtime"
+  export MSB_HOME=/tmp/firebrick-msb-kernel
+fi
+cargo test -p firebrick-daemon --features vm-tests
+'''
 # Cargo's job object keeps microsandbox from starting VMs on Windows, so the
 # script runs the test binaries itself (ADR 0050).
 run_windows = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vm-tests.ps1"
@@ -51,7 +88,20 @@ fi
 [tasks.install-dev]
 description = "Install fbk and fbkd, and push the firebrick-base image to the local registry"
 depends = ["registry"]
-run = [
+# On Linux fbkd embeds Firebrick's guest kernel, like a release.
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$(uname -s)" = Linux ]; then
+  mise run kernel
+  export MSB_EMBED_ARTIFACTS_DIR="$PWD/target/firebrick-runtime"
+fi
+cargo install --locked --path crates/cli
+cargo install --locked --path crates/daemon
+docker build -t localhost:5000/firebrick-base:dev .
+docker push localhost:5000/firebrick-base:dev
+'''
+run_windows = [
   "cargo install --locked --path crates/cli",
   "cargo install --locked --path crates/daemon",
   "docker build -t localhost:5000/firebrick-base:dev .",

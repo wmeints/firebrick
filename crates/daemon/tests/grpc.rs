@@ -200,6 +200,7 @@ impl TestDaemon {
 
     async fn start_with(name: &str, secrets: SecretStore, restore_listeners: bool) -> Self {
         init_logging();
+        RUNTIME.get_or_init(ensure_runtime).await;
         STALE_SWEEP.get_or_init(sweep_stale_sandboxes).await;
 
         let socket_path = daemon_endpoint(name);
@@ -309,6 +310,19 @@ const SANDBOX_PREFIX: &str = "fbk-it-";
 
 /// Runs the sweep of sandboxes left behind by killed test runs once per test process.
 static STALE_SWEEP: OnceCell<()> = OnceCell::const_new();
+
+/// Runs fbkd's runtime check once per test process.
+static RUNTIME: OnceCell<()> = OnceCell::const_new();
+
+/// Makes the runtime in the microsandbox home the one embedded in fbkd, as fbkd does when it
+/// starts. microsandbox's build script keeps an installed runtime of the same version, so without
+/// it the tests could boot another guest kernel than fbkd ships.
+async fn ensure_runtime() {
+    let config = microsandbox::config::config().unwrap_or_else(|err| panic_unusable_home(err));
+    if let Err(err) = firebrick_daemon::runtime::ensure(&config).await {
+        panic_unusable_home(format!("{err:#}"));
+    }
+}
 
 /// Returns the name of a test sandbox: `fbk-it-<pid>-<test>`. The process id keeps concurrent
 /// test runs that share the microsandbox home from touching each other's sandboxes.
@@ -1540,6 +1554,70 @@ async fn process_output(sb: &Sandbox, command: &str) -> Vec<u8> {
         .expect("failed to check for session process")
         .stdout_bytes()
         .to_vec()
+}
+
+/// Whether the shell command succeeds in the sandbox.
+#[cfg(target_os = "linux")]
+async fn succeeds(sb: &Sandbox, command: &str) -> bool {
+    sb.exec("sh", ["-c", command])
+        .await
+        .expect("failed to run the command")
+        .status()
+        .success
+}
+
+/// Shell commands that succeed only when the guest kernel has the option, for the options kind
+/// with Cilium and kube-proxy need (ADR 0070).
+#[cfg(target_os = "linux")]
+const KERNEL_CHECKS: [(&str, &str); 4] = [
+    // The kernel opens a NETLINK_XFRM (6) socket of its own when it has CONFIG_XFRM_USER.
+    (
+        "CONFIG_XFRM_USER",
+        "awk '$2 == 6 { found = 1 } END { exit !found }' /proc/net/netlink",
+    ),
+    ("CONFIG_DEBUG_INFO_BTF", "test -e /sys/kernel/btf/vmlinux"),
+    (
+        "CONFIG_NETFILTER_XT_MATCH_STATISTIC",
+        "grep -qx statistic /proc/net/ip_tables_matches",
+    ),
+    (
+        "CONFIG_CGROUP_NET_CLASSID",
+        "grep -q '^net_cls' /proc/cgroups",
+    ),
+];
+
+// Only the Linux builds embed Firebrick's guest kernel so far; macOS and Windows keep
+// microsandbox's until their builds are tested (ADR 0070).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn guest_kernel_has_the_options_kind_and_cilium_need() {
+    let name: &str = &sandbox_name("guest-kernel");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("guest-kernel").await;
+    let mut client = daemon.client().await;
+    start_running_sandbox(&mut client, name).await;
+    let sb = Sandbox::get(name)
+        .await
+        .expect("sandbox disappeared")
+        .connect()
+        .await
+        .expect("failed to connect to sandbox");
+
+    let mut missing = vec![];
+    for (option, check) in KERNEL_CHECKS {
+        let passed = succeeds(&sb, check).await;
+        missing.extend((!passed).then_some(option));
+    }
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    assert!(
+        missing.is_empty(),
+        "the guest kernel lacks {missing:?}; build fbkd with MSB_EMBED_ARTIFACTS_DIR set to the \
+         runtime of `mise run kernel`"
+    );
 }
 
 #[tokio::test]

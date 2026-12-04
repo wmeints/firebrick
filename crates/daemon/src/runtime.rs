@@ -1,7 +1,9 @@
 //! Installation of the microsandbox runtime (`msb` and `libkrunfw`) the daemon runs sandboxes with.
 //!
 //! The runtime archive is embedded in `fbkd` at build time, so installing it never needs
-//! network access.
+//! network access. Release builds embed Firebrick's own guest kernel in `libkrunfw` (ADR 0070).
+
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use microsandbox::config::GlobalConfig;
@@ -10,22 +12,18 @@ use microsandbox::setup::{InstallOptions, InstallSource, ResolvedRuntime, Runtim
 /// Makes sure the microsandbox runtime matches the one embedded in `fbkd`.
 ///
 /// A missing runtime is extracted from the embedded archive, and a runtime in the microsandbox
-/// home with another version is replaced by it. A runtime configured outside the home with
-/// another version, or a partial installation, is an error.
+/// home that differs from it in any byte is replaced by it. Comparing `libkrunfw` too replaces a
+/// guest kernel of the same microsandbox version, such as microsandbox's own kernel after an
+/// upgrade to a build with Firebrick's. A runtime configured outside the home with another
+/// version, or a partial installation, is an error.
 pub async fn ensure(config: &GlobalConfig) -> Result<ResolvedRuntime> {
     let runtime = microsandbox::setup::ensure_runtime(config, embedded(false))
         .await
         .context("failed to ensure the microsandbox runtime is installed")?;
-    let expected = expected_version()?;
-    let installed = installed_version(&runtime)?;
-    let runtime = match installed {
-        Some(ref version) if *version == expected => runtime,
-        _ if runtime.origin == RuntimeOrigin::Home => upgrade(config, installed, &expected).await?,
-        _ => bail!(
-            "microsandbox runtime {} has version {}, but fbkd needs {expected}",
-            runtime.msb_path.display(),
-            describe(installed.as_ref())
-        ),
+    let runtime = match runtime.origin {
+        RuntimeOrigin::Installed => runtime,
+        RuntimeOrigin::Home => refresh_home(config, runtime).await?,
+        _ => check_explicit(runtime)?,
     };
     tracing::info!(
         path = %runtime.msb_path.display(),
@@ -33,6 +31,86 @@ pub async fn ensure(config: &GlobalConfig) -> Result<ResolvedRuntime> {
         "microsandbox runtime ready"
     );
     Ok(runtime)
+}
+
+/// Replaces the runtime in the microsandbox home when it differs from the embedded one.
+async fn refresh_home(config: &GlobalConfig, runtime: ResolvedRuntime) -> Result<ResolvedRuntime> {
+    if matches_embedded(config, &runtime).await? {
+        return Ok(runtime);
+    }
+    tracing::info!(
+        path = %runtime.msb_path.display(),
+        "the installed microsandbox runtime differs from the one embedded in fbkd"
+    );
+    let installed = installed_version(&runtime)?;
+    upgrade(config, installed, &expected_version()?).await
+}
+
+/// Fails when a runtime configured outside the home has another version than the embedded one.
+///
+/// Only the version is compared: the user chose that runtime, so its kernel is theirs too.
+fn check_explicit(runtime: ResolvedRuntime) -> Result<ResolvedRuntime> {
+    let expected = expected_version()?;
+    let installed = installed_version(&runtime)?;
+    if installed.as_ref() != Some(&expected) {
+        bail!(
+            "microsandbox runtime {} has version {}, but fbkd needs {expected}",
+            runtime.msb_path.display(),
+            describe(installed.as_ref())
+        );
+    }
+    Ok(runtime)
+}
+
+/// Whether the runtime's `msb` and `libkrunfw` equal the embedded ones, byte for byte.
+///
+/// Unpacks the embedded archive into a temporary directory in the microsandbox home, which a
+/// runtime in the home implies exists. A file of the runtime that can't be read counts as
+/// different, so it gets replaced.
+async fn matches_embedded(config: &GlobalConfig, runtime: &ResolvedRuntime) -> Result<bool> {
+    let home = config.home();
+    let stage = tempfile::Builder::new()
+        .prefix(".fbkd-runtime-")
+        .tempdir_in(&home)
+        .with_context(|| format!("failed to create a directory in {}", home.display()))?;
+    let stage_config = GlobalConfig {
+        home: Some(stage.path().to_path_buf()),
+        ..Default::default()
+    };
+    let options = InstallOptions {
+        verify: false,
+        ..embedded(false)
+    };
+    let embedded = microsandbox::setup::install_runtime(&stage_config, options)
+        .await
+        .context("failed to unpack the embedded microsandbox runtime")?;
+    let (msb, libkrunfw) = (runtime.msb_path.clone(), runtime.libkrunfw_path.clone());
+    // Reads and removes about 80 MB, so off the async workers.
+    tokio::task::spawn_blocking(move || {
+        let same = same_contents(&embedded.msb_path, &msb)
+            .and_then(|same| Ok(same && same_contents(&embedded.libkrunfw_path, &libkrunfw)?));
+        if let Err(error) = stage.close() {
+            tracing::warn!(%error, "failed to remove the unpacked microsandbox runtime");
+        }
+        same
+    })
+    .await
+    .context("the runtime comparison panicked")?
+}
+
+/// Whether the installed file has the contents of the embedded one.
+///
+/// An installed file that can't be read doesn't; an embedded one that can't be read is an error.
+fn same_contents(embedded: &Path, installed: &Path) -> Result<bool> {
+    let embedded = std::fs::read(embedded)
+        .with_context(|| format!("failed to read the embedded {}", embedded.display()))?;
+    match std::fs::read(installed) {
+        Ok(installed) => Ok(embedded == installed),
+        Err(error) => {
+            tracing::warn!(path = %installed.display(), %error, "failed to read the runtime file");
+            Ok(false)
+        }
+    }
 }
 
 /// Replaces the runtime in the microsandbox home with the embedded one.
@@ -142,6 +220,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replaces_other_kernel_of_the_same_version() {
+        let home = tempfile::tempdir().unwrap();
+        let config = config_in(&home);
+        let installed = ensure(&config).await.unwrap();
+        let kernel = std::fs::read(&installed.libkrunfw_path).unwrap();
+        std::fs::write(&installed.libkrunfw_path, b"another kernel").unwrap();
+
+        let runtime = ensure(&config).await.unwrap();
+
+        assert_eq!(runtime.libkrunfw_path, installed.libkrunfw_path);
+        assert!(std::fs::read(&runtime.libkrunfw_path).unwrap() == kernel);
+        let leftovers: Vec<_> = std::fs::read_dir(home.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().starts_with(".fbkd-runtime-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[tokio::test]
     async fn replaces_unreadable_home_runtime() {
         let home = tempfile::tempdir().unwrap();
         let config = config_in(&home);
@@ -158,16 +256,20 @@ mod tests {
     async fn accepts_current_explicit_runtime() {
         let source = tempfile::tempdir().unwrap();
         let installed = ensure(&config_in(&source)).await.unwrap();
+        // The user chose the runtime, so fbkd keeps its kernel too.
+        std::fs::write(&installed.libkrunfw_path, b"the user's kernel").unwrap();
         let home = tempfile::tempdir().unwrap();
         let mut config = config_in(&home);
         config.paths.msb = Some(installed.msb_path.clone());
-        config.paths.libkrunfw = Some(installed.libkrunfw_path);
+        config.paths.libkrunfw = Some(installed.libkrunfw_path.clone());
 
         let runtime = ensure(&config).await.unwrap();
 
         assert_eq!(runtime.origin, RuntimeOrigin::Configuration);
         assert_eq!(runtime.msb_path, installed.msb_path);
         assert!(!home.path().join("bin").exists());
+        let kernel = std::fs::read(&installed.libkrunfw_path).unwrap();
+        assert_eq!(kernel, b"the user's kernel");
     }
 
     #[tokio::test]

@@ -1,0 +1,96 @@
+name: Kernel
+
+# Builds microsandbox's guest kernel (libkrunfw) with the options in
+# kernel/firebrick.config, and pairs it with the msb of the locked microsandbox
+# version (ADR 0070). ci.yaml and release.yaml call this workflow and embed the
+# pair in fbkd through MSB_EMBED_ARTIFACTS_DIR.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The ref to build, such as the release tag; the caller's commit when empty
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Kernel ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    # Only runs on main read and write the kernel cache, so a pull request can't
+    # plant a library that a later build of main or a release embeds. Pull
+    # requests and releases build the kernel themselves. Job-level, because a
+    # step's env isn't visible to the steps after it.
+    env:
+      CACHE_TRUSTED: ${{ inputs.ref == '' && github.ref == 'refs/heads/main' }}
+    strategy:
+      # A failing architecture shouldn't cancel the other's build.
+      fail-fast: false
+      matrix:
+        include:
+          # Each target builds natively; the kernel build doesn't cross-compile.
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    steps:
+      # The cached build checks out main's own commit, never a requested ref.
+      - name: Check out main
+        if: env.CACHE_TRUSTED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the requested ref
+        if: env.CACHE_TRUSTED != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      # The libkrunfw commit comes from the microsandbox tag in Cargo.lock, so
+      # the kernel can't drift from the msb it runs with.
+      - name: Resolve the libkrunfw commit
+        id: pin
+        run: scripts/kernel.sh pin >> "$GITHUB_OUTPUT"
+
+      # A build takes a while, so main reuses it until the libkrunfw commit,
+      # the fragment or the build script changes.
+      - name: Restore the kernel
+        if: ${{ env.CACHE_TRUSTED == 'true' }}
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/firebrick-runtime/libkrunfw.so.*
+            target/firebrick-runtime/.kernel-stamp
+          key: libkrunfw-${{ matrix.target }}-${{ steps.pin.outputs.libkrunfw }}-${{ steps.pin.outputs.fragment }}
+
+      # pahole (dwarves) generates the BTF that Cilium's datapath needs.
+      - name: Install the kernel build dependencies
+        if: env.CACHE_TRUSTED != 'true' || steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make gcc bc bison flex libelf-dev python3-pyelftools dwarves curl patch cpio xz-utils
+
+      # Fails when `make olddefconfig` drops an option of the fragment.
+      - name: Build libkrunfw
+        if: env.CACHE_TRUSTED != 'true' || steps.cache.outputs.cache-hit != 'true'
+        run: scripts/kernel.sh libkrunfw target/firebrick-runtime
+
+      - name: Download msb
+        run: scripts/kernel.sh runtime target/firebrick-runtime
+
+      # The stamp is hidden, so only msb and libkrunfw end up in the artifact.
+      # Its name doesn't start with firebrick-, so the release job doesn't
+      # publish it with the packages.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msb-runtime-${{ matrix.target }}
+          path: target/firebrick-runtime
+          include-hidden-files: false
+          if-no-files-found: error
+          retention-days: 3

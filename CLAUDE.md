@@ -27,7 +27,10 @@ safe inside a microVM-based sandbox.
 - `cargo build` - compiles all crates into the required executables.
 - `cargo test --workspace` - runs the unit tests.
 - `cargo test -p firebrick-daemon --features vm-tests` - runs the integration
-  tests that boot real microsandbox VMs.
+  tests that boot real microsandbox VMs. On Linux, run them with `mise run
+  integration-tests` instead: the test of the guest kernel needs `fbkd` built
+  with Firebrick's kernel (`mise run kernel`, then `MSB_EMBED_ARTIFACTS_DIR`
+  pointing at `target/firebrick-runtime`; ADR 0070).
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings` - runs
   the linter, including the `vm-tests` integration tests.
 - `cargo fmt --all` - formats the code; `cargo fmt --all --check` verifies it.
@@ -62,7 +65,13 @@ unit-tests` and `mise run integration-tests`; `mise run registry` starts the
 local image registry on `127.0.0.1:5000`, and `mise run install-dev` installs
 `fbk` and `fbkd` into `~/.cargo/bin` and pushes the `firebrick-base` image to
 that registry as `localhost:5000/firebrick-base:dev`. Don't confuse
-`install-dev` with `mise install`, which installs the toolchain.
+`install-dev` with `mise install`, which installs the toolchain. `mise run
+kernel` builds microsandbox's runtime with the guest kernel options in
+`kernel/firebrick.config` into `target/firebrick-runtime`, in a Docker
+container, and skips the kernel when it is current; on Linux,
+`integration-tests` and `install-dev` run it and embed that runtime in `fbkd`
+through `MSB_EMBED_ARTIFACTS_DIR`. A plain `cargo build` embeds microsandbox's
+own kernel.
 
 ## Coding guidelines
 
@@ -145,9 +154,10 @@ A change is done when:
    pass.
 2. When `website/` changed, its `format:check`, `lint`, `check`, `test`, `build`
    and `test:e2e` scripts pass.
-3. `cargo test -p firebrick-daemon --features vm-tests` passes when a crate
-   other than `crates/cli`, `crates/proto`, a `Cargo.toml`, `Cargo.lock` or
-   `.cargo/config.toml` changed.
+3. `cargo test -p firebrick-daemon --features vm-tests` (on Linux `mise run
+   integration-tests`) passes when a crate other than `crates/cli`,
+   `crates/proto`, a `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`,
+   `kernel/firebrick.config` or `scripts/kernel.sh` changed.
 4. The [Architecture Docs](docs/architecture/01-introduction-and-goals.md)
    describe the new behavior, and a decision record exists in
    `docs/architecture/decisions/` for new dependencies or architectural choices.
@@ -205,7 +215,10 @@ These checks enforce the rules above, so don't try to bypass them:
   database and images instead of `~/.microsandbox`. A `msb` that migrated the
   user's database can't break the tests. Concurrent test runs, for example from
   two worktrees, can share the home: each run names its sandboxes
-  `fbk-it-<pid>-<test>` and first removes the leftovers of killed runs. Don't
+  `fbk-it-<pid>-<test>` and first removes the leftovers of killed runs. The
+  tests replace a runtime that differs from the one they embed, so `mise run
+  integration-tests` uses `/tmp/firebrick-msb-kernel` on Linux, where it embeds
+  Firebrick's guest kernel, and a plain `cargo test` keeps the stock one. Don't
   point the tests at `~/.microsandbox`; if the isolated home is broken, remove
   `/tmp/firebrick-msb` and run the tests again.
 - Claude Code hooks in `.claude/settings.json` run `cargo fmt` on Rust files
@@ -222,15 +235,16 @@ These checks enforce the rules above, so don't try to bypass them:
   check, lint, type check, unit tests and build.
 - Each GitHub Actions workflow runs on pull requests and pushes to `main` only
   when the files it checks, or the workflow itself, changed (ADR 0036):
-  `.github/workflows/ci.yaml` runs the Rust format check, clippy, the unit tests
-  and the `vm-tests` integration tests for changes to `crates/`, the `Cargo`
-  files, `.cargo/`, `clippy.toml`, `mise.toml` or `mise.lock`, and its `windows`
-  job runs the format check, clippy and the unit tests on `windows-latest`,
-  without the `vm-tests`, because the runner has no WHP; `markdown.yaml` runs
-  `dprint check` for Markdown, `dprint.json`, `mise.toml` or `mise.lock`
-  changes; `actionlint.yaml` runs `actionlint` for workflow, `mise.toml` or
-  `mise.lock` changes. A website-only or docs-only pull request runs no `CI`
-  jobs.
+  `.github/workflows/ci.yaml` runs the Rust format check, clippy, the unit
+  tests, the guest kernel build (the reusable `kernel.yaml`) and the `vm-tests`
+  integration tests, with that kernel, for changes to `crates/`, the `Cargo`
+  files, `.cargo/`, `clippy.toml`, `mise.toml`, `mise.lock`, `kernel/` or
+  `scripts/kernel.sh`, and its `windows` job runs the format check, clippy and
+  the unit tests on `windows-latest`, without the `vm-tests`, because the runner
+  has no WHP; `markdown.yaml` runs `dprint check` for Markdown, `dprint.json`,
+  `mise.toml` or `mise.lock` changes; `actionlint.yaml` runs `actionlint` for
+  workflow, `mise.toml` or `mise.lock` changes. A website-only or docs-only pull
+  request runs no `CI` jobs.
 - `.github/workflows/website.yaml` runs the website's install, format check,
   lint, type check, unit tests, build and end-to-end tests on pull requests and
   pushes to `main` that change `website/`, `mise.toml`, `mise.lock` or the

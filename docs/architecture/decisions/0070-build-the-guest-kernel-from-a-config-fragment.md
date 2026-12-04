@@ -1,0 +1,99 @@
+# 70. Build the guest kernel from a config fragment
+
+## Status
+
+Accepted. Extends [ADR 0002](0002-embed-the-microsandbox-runtime-in-anvild.md).
+
+## Context
+
+The guest kernel of a sandbox is part of `libkrunfw`, which microsandbox builds
+from `superradcompany/libkrunfw` and ships in its runtime bundle. The kernel has
+no module support, so a sandbox only has the features that are built in. A team
+that builds and tests Kubernetes customizations with kind and Cilium can't run
+them in a sandbox, because the kernel lacks:
+
+- `CONFIG_XFRM_USER`: the Cilium agent opens a `NETLINK_XFRM` socket at startup
+  and exits with `protocol not supported` (issue #316,
+  superradcompany/libkrunfw#44).
+- The iptables `statistic` match and nftables `numgen`: kube-proxy balances a
+  Service over several endpoints with them, so Service DNS times out with two
+  CoreDNS replicas (issue #320, superradcompany/libkrunfw#45).
+- `CONFIG_CGROUP_NET_CLASSID`: Cilium requires `bpf_get_cgroup_classid()`.
+- `CONFIG_DEBUG_INFO_BTF`: Cilium's datapath needs the kernel's BTF for its
+  CO-RE relocations.
+
+With these options and the others Cilium's system requirements list, kind with
+Cilium (`kubeProxyReplacement=true`) and kind with kindnet and kube-proxy both
+work in a sandbox on x86_64 Linux (issue #325). The upstream pull requests merge
+slowly, and none of them contains the last two options.
+
+microsandbox's build script embeds the `msb` and `libkrunfw` files from the
+directory in `MSB_EMBED_ARTIFACTS_DIR` instead of the release bundle, and `fbkd`
+already embeds the runtime with the `embed-binaries` feature, so `fbkd` can ship
+another kernel without patching microsandbox.
+
+## Decision
+
+Firebrick ships its own build of `libkrunfw`, with the options in a config
+fragment, to every user on Linux:
+
+- `kernel/firebrick.config` holds the options, grouped with the reason and the
+  upstream pull request. It is the whole fork: there is no fork of the
+  `libkrunfw` repository. BTF is included, although it needs DWARF and `pahole`
+  at build time and grows the library by about 6 MB.
+- `scripts/kernel.sh` builds the library. It reads the microsandbox version from
+  `Cargo.lock`, fetches `libkrunfw` at the commit that microsandbox's release
+  tag pins in `vendor/libkrunfw`, lets its Makefile prepare the kernel sources,
+  merges the fragment with the kernel's `scripts/kconfig/merge_config.sh`, runs
+  `make olddefconfig`, and fails when an option of the fragment was dropped. It
+  downloads `msb-linux-<arch>` of the same microsandbox release and checks it
+  against the release's `checksums.sha256`.
+- The reusable workflow `kernel.yaml` builds the pair for x86_64 and aarch64
+  Linux. Runs on `main` cache the library on the target, the `libkrunfw` commit
+  and the hash of the fragment and the script; pull requests and releases build
+  it themselves, so a pull request can't plant a kernel in the cache that a
+  release embeds. `ci.yaml`'s integration tests and `release.yaml`'s Linux
+  packages build `fbkd` with `MSB_EMBED_ARTIFACTS_DIR` pointing at it.
+- `fbkd`'s runtime check compares the runtime in the microsandbox home with the
+  embedded one byte for byte, not only by the version of `msb`, and reinstalls
+  it on any difference. Upgrading thus replaces a stock `libkrunfw` of the same
+  microsandbox version, and downgrading restores it.
+- A `vm-test` boots a sandbox and checks for a kernel `NETLINK_XFRM` socket,
+  `/sys/kernel/btf/vmlinux`, the `statistic` match and the `net_cls` cgroup
+  controller, so a microsandbox upgrade that drops the kernel fails CI.
+- There is no opt-in: every user gets the same kernel.
+
+macOS and Windows keep microsandbox's kernel until a build for them has been
+tested by hand.
+
+## Consequences
+
+- kind with Cilium, and kind with kube-proxy and several replicas behind a
+  Service, work in a sandbox on Linux.
+- A microsandbox upgrade needs no manual step: it changes the pinned `libkrunfw`
+  commit, which misses the cache and rebuilds the kernel in CI. The first build
+  of a new combination takes several minutes per architecture.
+- When upstream `libkrunfw` enables an option, its line is removed from the
+  fragment. Once the fragment is empty, the fragment, the script, the workflow
+  and `MSB_EMBED_ARTIFACTS_DIR` go, and microsandbox's kernel is back.
+- The guest kernel has more attack surface: BPF JIT, XFRM and traffic control.
+  It is reachable only from inside the guest, so the VM boundary doesn't change.
+- `libkrunfw` grows from about 22 MB to 28 MB, and so does `fbkd`.
+- A plain `cargo build` still embeds microsandbox's kernel. Developers on Linux
+  build the forked one with `mise run kernel`, which needs Docker; `mise run
+  integration-tests` and `mise run install-dev` do it for them.
+- `fbkd` extracts the embedded runtime into a temporary directory at every start
+  to compare it, which takes a fraction of a second.
+- aarch64 Linux is built but not booted in CI; only x86_64 runs the `vm-tests`.
+
+## Alternatives considered
+
+- **Wait for the upstream pull requests.** No maintenance, but the team stays
+  blocked for an unknown time, and two of the options aren't proposed upstream
+  yet.
+- **Fork the `libkrunfw` repository.** Gives full control, but every
+  microsandbox upgrade then means rebasing the fork by hand onto the commit
+  microsandbox pins. The fragment applies to whatever commit is pinned.
+- **Ship the forked kernel behind an opt-in.** Keeps the stock kernel's smaller
+  attack surface for users who don't need it, but means building, testing and
+  supporting two kernels.

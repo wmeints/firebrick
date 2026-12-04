@@ -33,9 +33,13 @@ listeners, so a CLI that waits for the lock knows the replaced daemon is gone.
 
 Before `fbkd` listens, it exits when the socket already exists, and then makes
 sure the microsandbox runtime matches the runtime embedded in its binary. It
-extracts the embedded runtime when the runtime is missing or has another
-version. When `MSB_PATH` or `paths.msb` selects a runtime with another version,
-`fbkd` exits instead, and the CLI reports a timeout.
+extracts the embedded runtime when the runtime is missing, and replaces a
+runtime in the microsandbox home when its `msb` or `libkrunfw` differs from the
+embedded one in any byte, so a guest kernel of the same microsandbox version is
+replaced too
+([ADR 0070](decisions/0070-build-the-guest-kernel-from-a-config-fragment.md)).
+When `MSB_PATH` or `paths.msb` selects a runtime with another version, `fbkd`
+exits instead, and the CLI reports a timeout.
 
 The CLI resolves the sandbox name from `.firebrick.yml` in the working
 directory. Without a spec file, it first asks the daemon for a sandbox with the
