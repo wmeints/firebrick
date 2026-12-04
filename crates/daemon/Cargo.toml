@@ -68,6 +68,9 @@ time = "0.3.55"
 # TLS on forwarded ports, with the aws-lc-rs provider and the versions reqwest already uses.
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
+# Unpacks the embedded runtime to compare it with the installed one; the version already in
+# Cargo.lock.
+tempfile = "3.27.0"
 
 [target.'cfg(windows)'.dependencies]
 # `CREATE_NO_WINDOW` for the host tools fbkd runs; the version tokio uses.
@@ -81,7 +84,6 @@ base64 = "0.22.1"
 [dev-dependencies]
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 tower = "0.5.3"
-tempfile = "3.27.0"
 # Paused time, so tests of timeouts don't wait for them.
 tokio = { version = "1.53.2", features = ["test-util"] }
 # Canonical temp paths without the `\\?\` prefix on Windows, which microsandbox refuses in
