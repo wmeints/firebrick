@@ -156,7 +156,11 @@ The directory then holds the pair that microsandbox's build script embeds when
 `cargo build` keeps microsandbox's kernel. `mise run kernel` builds the pair
 into `target/firebrick-runtime` in an `ubuntu:24.04` Docker container, and skips
 the kernel when it is current; on Linux, `mise run integration-tests` and `mise
-run install-dev` run it and set `MSB_EMBED_ARTIFACTS_DIR`.
+run install-dev` run it and set `MSB_EMBED_ARTIFACTS_DIR`. The integration tests
+then use the microsandbox home `/tmp/firebrick-msb-kernel`: `fbkd` replaces a
+runtime that differs from its own, so a concurrent `cargo test` with
+microsandbox's kernel in `/tmp/firebrick-msb` would otherwise swap the kernel
+under them.
 
 - The runtime, microsandbox's database (`db/msb.db`), its `config.json`, the
   images and the sandboxes live in firebrick's own microsandbox home,

@@ -349,6 +349,10 @@ daemon with `Stop-Process -Name fbkd` first, because Windows can't replace a
 running program. To uninstall, stop the daemon and run `cargo uninstall
 firebrick-cli firebrick-daemon`.
 
+A Cargo build runs sandboxes with microsandbox's guest kernel instead of the one
+the Linux release archives ship, so Kind with Cilium doesn't work in it; see
+[Cilium or IPsec tools fail with Protocol not supported](/docs/troubleshooting/#cilium-or-ipsec-tools-fail-with-protocol-not-supported).
+
 ## Building from source
 
 Install the development toolchain with [mise](https://mise.jdx.dev) from a clone
@@ -362,6 +366,10 @@ mise install
 cargo install --locked --path crates/cli
 cargo install --locked --path crates/daemon
 ```
+
+On Linux, `mise run install-dev` installs the binaries with the guest kernel of
+the release archives instead. It builds the kernel in a Docker container and
+also pushes the `firebrick-base` image to a local registry.
 
 A build from source that isn't a release defaults to a `firebrick-base` image
 tag that may not exist yet. Set `image` in `.firebrick.yml` to a released tag or

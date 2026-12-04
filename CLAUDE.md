@@ -215,7 +215,10 @@ These checks enforce the rules above, so don't try to bypass them:
   database and images instead of `~/.microsandbox`. A `msb` that migrated the
   user's database can't break the tests. Concurrent test runs, for example from
   two worktrees, can share the home: each run names its sandboxes
-  `fbk-it-<pid>-<test>` and first removes the leftovers of killed runs. Don't
+  `fbk-it-<pid>-<test>` and first removes the leftovers of killed runs. The
+  tests replace a runtime that differs from the one they embed, so `mise run
+  integration-tests` uses `/tmp/firebrick-msb-kernel` on Linux, where it embeds
+  Firebrick's guest kernel, and a plain `cargo test` keeps the stock one. Don't
   point the tests at `~/.microsandbox`; if the isolated home is broken, remove
   `/tmp/firebrick-msb` and run the tests again.
 - Claude Code hooks in `.claude/settings.json` run `cargo fmt` on Rust files
