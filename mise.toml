@@ -52,13 +52,16 @@ scripts/kernel.sh runtime "$out"
 [tasks.integration-tests]
 description = "Run the integration tests that boot real microsandbox VMs"
 # On Linux the tests run against Firebrick's guest kernel, which the kernel
-# vm-test checks for.
+# vm-test checks for. They get a microsandbox home of their own: fbkd replaces
+# a runtime that differs from its own, so a concurrent run with microsandbox's
+# kernel in the shared home would swap the kernel under these tests.
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "$(uname -s)" = Linux ]; then
   mise run kernel
   export MSB_EMBED_ARTIFACTS_DIR="$PWD/target/firebrick-runtime"
+  export MSB_HOME=/tmp/firebrick-msb-kernel
 fi
 cargo test -p firebrick-daemon --features vm-tests
 '''
