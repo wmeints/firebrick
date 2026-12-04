@@ -1557,6 +1557,7 @@ async fn process_output(sb: &Sandbox, command: &str) -> Vec<u8> {
 }
 
 /// Whether the shell command succeeds in the sandbox.
+#[cfg(target_os = "linux")]
 async fn succeeds(sb: &Sandbox, command: &str) -> bool {
     sb.exec("sh", ["-c", command])
         .await
@@ -1567,6 +1568,7 @@ async fn succeeds(sb: &Sandbox, command: &str) -> bool {
 
 /// Shell commands that succeed only when the guest kernel has the option, for the options kind
 /// with Cilium and kube-proxy need (ADR 0070).
+#[cfg(target_os = "linux")]
 const KERNEL_CHECKS: [(&str, &str); 4] = [
     // The kernel opens a NETLINK_XFRM (6) socket of its own when it has CONFIG_XFRM_USER.
     (

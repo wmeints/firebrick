@@ -21,6 +21,8 @@ jobs:
     name: Kernel ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     strategy:
+      # A failing architecture shouldn't cancel the other's build.
+      fail-fast: false
       matrix:
         include:
           # Each target builds natively; the kernel build doesn't cross-compile.
