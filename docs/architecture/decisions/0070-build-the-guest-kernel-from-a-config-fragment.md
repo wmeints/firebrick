@@ -49,10 +49,11 @@ fragment, to every user on Linux:
   downloads `msb-linux-<arch>` of the same microsandbox release and checks it
   against the release's `checksums.sha256`.
 - The reusable workflow `kernel.yaml` builds the pair for x86_64 and aarch64
-  Linux and caches the library on the target, the `libkrunfw` commit and the
-  hash of the fragment and the script. `ci.yaml`'s integration tests and
-  `release.yaml`'s Linux packages build `fbkd` with `MSB_EMBED_ARTIFACTS_DIR`
-  pointing at it.
+  Linux. Runs on `main` cache the library on the target, the `libkrunfw` commit
+  and the hash of the fragment and the script; pull requests and releases build
+  it themselves, so a pull request can't plant a kernel in the cache that a
+  release embeds. `ci.yaml`'s integration tests and `release.yaml`'s Linux
+  packages build `fbkd` with `MSB_EMBED_ARTIFACTS_DIR` pointing at it.
 - `fbkd`'s runtime check compares the runtime in the microsandbox home with the
   embedded one byte for byte, not only by the version of `msb`, and reinstalls
   it on any difference. Upgrading thus replaces a stock `libkrunfw` of the same

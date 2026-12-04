@@ -20,6 +20,12 @@ jobs:
   build:
     name: Kernel ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
+    # Only runs on main read and write the kernel cache, so a pull request can't
+    # plant a library that a later build of main or a release embeds. Pull
+    # requests and releases build the kernel themselves. Job-level, because a
+    # step's env isn't visible to the steps after it.
+    env:
+      CACHE_TRUSTED: ${{ inputs.ref == '' && github.ref == 'refs/heads/main' }}
     strategy:
       # A failing architecture shouldn't cancel the other's build.
       fail-fast: false
@@ -32,10 +38,8 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        env:
-          CACHE_TRUSTED: ${{ inputs.ref == '' && github.ref == 'refs/heads/main' }}
         with:
-          ref: ${{ env.CACHE_TRUSTED == 'true' && 'refs/heads/main' || inputs.ref }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       # The libkrunfw commit comes from the microsandbox tag in Cargo.lock, so
@@ -44,8 +48,8 @@ jobs:
         id: pin
         run: scripts/kernel.sh pin >> "$GITHUB_OUTPUT"
 
-      # A build takes a while, so reuse it until the libkrunfw commit, the
-      # fragment or the build script changes.
+      # A build takes a while, so main reuses it until the libkrunfw commit,
+      # the fragment or the build script changes.
       - name: Restore the kernel
         if: ${{ env.CACHE_TRUSTED == 'true' }}
         id: cache

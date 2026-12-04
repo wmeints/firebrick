@@ -279,14 +279,16 @@ feature.
 The `kernel` job of `ci.yaml` calls the reusable workflow `kernel.yaml`, which
 builds the guest kernel from `kernel/firebrick.config` with `scripts/kernel.sh`
 for x86_64 and aarch64 Linux, each on a native runner, and uploads `msb` and
-`libkrunfw` as the artifact `msb-runtime-<target>`. It caches the library on the
-target, the pinned `libkrunfw` commit and the hash of the fragment and the
-script, so the kernel only builds again after a microsandbox upgrade or a change
-to the fragment. The `integration` job waits for it, downloads the x86_64 pair,
-and sets `MSB_EMBED_ARTIFACTS_DIR`, so the `vm-tests` boot the kernel that
-`fbkd` ships. The aarch64 kernel is built but not booted in CI. `release.yaml`
-calls the same workflow for the release tag and embeds the pair in the Linux
-packages. See
+`libkrunfw` as the artifact `msb-runtime-<target>`. On `main` it caches the
+library on the target, the pinned `libkrunfw` commit and the hash of the
+fragment and the script, so the kernel only builds again after a microsandbox
+upgrade or a change to the fragment. Pull requests and releases neither read nor
+write that cache and build the kernel themselves, so a pull request can't plant
+a library that a release embeds. The `integration` job waits for it, downloads
+the x86_64 pair, and sets `MSB_EMBED_ARTIFACTS_DIR`, so the `vm-tests` boot the
+kernel that `fbkd` ships. The aarch64 kernel is built but not booted in CI.
+`release.yaml` calls the same workflow for the release tag and embeds the pair
+in the Linux packages. See
 [ADR 0070](decisions/0070-build-the-guest-kernel-from-a-config-fragment.md).
 
 The `check` job restores the microsandbox runtime in `/tmp/firebrick-msb/bin`
