@@ -43,7 +43,7 @@ jobs:
       # A build takes a while, so reuse it until the libkrunfw commit, the
       # fragment or the build script changes.
       - name: Restore the kernel
-        if: ${{ inputs.ref == '' }}
+        if: ${{ inputs.ref == '' && github.ref == 'refs/heads/main' }}
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
