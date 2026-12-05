@@ -23,6 +23,10 @@ The alternatives were the `cargo xtask` pattern, a task runner such as `just` or
   `registry:2` container on `0.0.0.0:5500` when it isn't running, and
   `install-dev` depends on `registry`, installs `fbk` and `fbkd` and pushes the
   image as `localhost:5500/firebrick-base:dev`.
+- The registry listens on all interfaces, because on Windows and macOS the
+  sandboxes can't reach it on `127.0.0.1`. It has no authentication, so anyone
+  on the developer's network can pull and push images; this is accepted for a
+  development registry, and the task replaces a container with another binding.
 - mise already installs the toolchain (`mise install`), so its tasks need no
   extra tool, unlike `just` or `cargo-make`. The tasks are chains of commands
   with little logic, which a shell script does in a few lines; an `xtask` crate
