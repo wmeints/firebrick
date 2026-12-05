@@ -485,13 +485,13 @@ impl SandboxManagementService for FirebrickServer {
         })))
     }
 
-    /// Returns the package version of the daemon.
+    /// Returns the version of the daemon, from [`firebrick_utils::version`].
     async fn get_version(
         &self,
         _: Request<GetVersionRequest>,
     ) -> Result<Response<GetVersionResponse>, Status> {
         Ok(Response::new(GetVersionResponse {
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: firebrick_utils::version().to_string(),
         }))
     }
 
@@ -717,13 +717,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_version_returns_the_package_version() {
+    async fn get_version_returns_the_version() {
         let response = name_server()
             .get_version(Request::new(GetVersionRequest {}))
             .await
             .unwrap();
 
-        assert_eq!(response.into_inner().version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(response.into_inner().version, firebrick_utils::version());
     }
 
     /// Serves a server on the endpoint until a client asks it to shut down, returning a weak

@@ -41,7 +41,7 @@ pub async fn connect() -> Result<Client> {
 
     matching_daemon(
         client,
-        env!("CARGO_PKG_VERSION"),
+        firebrick_utils::version(),
         &daemon_binary(),
         restarted,
     )

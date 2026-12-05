@@ -17,7 +17,7 @@ use tonic::transport::Channel;
 
 /// Firebrick - Run coding agents safely in a sandbox.
 #[derive(Parser, Debug)]
-#[command(name = "fbk", version)]
+#[command(name = "fbk", version = firebrick_utils::version())]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

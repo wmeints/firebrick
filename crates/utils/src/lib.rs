@@ -1,5 +1,5 @@
-//! File locations, local endpoints, naming rules, atomic and private file writes and text
-//! helpers shared by the Firebrick CLI and daemon.
+//! File locations, local endpoints, naming rules, atomic and private file writes, text
+//! helpers and the version shared by the Firebrick CLI and daemon.
 
 mod atomic_file;
 pub mod ipc;
@@ -7,6 +7,7 @@ mod paths;
 mod private_fs;
 mod process;
 mod text;
+mod version;
 #[cfg(windows)]
 mod win32;
 
@@ -22,6 +23,7 @@ pub use private_fs::create_private_dir;
 pub use private_fs::{make_private_dir, write_private};
 pub use process::{keep_stdio_from_children, try_lock_daemon};
 pub use text::{sanitize_label, strip_control};
+pub use version::version;
 
 #[cfg(test)]
 mod tests {

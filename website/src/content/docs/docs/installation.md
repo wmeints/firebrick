@@ -369,7 +369,9 @@ cargo install --locked --path crates/daemon
 
 On Linux, `mise run install-dev` installs the binaries with the guest kernel of
 the release archives instead. It builds the kernel in a Docker container and
-also pushes the `firebrick-base` image to a local registry.
+also pushes the `firebrick-base` image to a local registry. Its binaries add the
+commit to their version, such as `0.16.0-5683786c`, with `-dirty` when the
+working tree had uncommitted changes.
 
 A build from source that isn't a release defaults to a `firebrick-base` image
 tag that may not exist yet. Set `image` in `.firebrick.yml` to a released tag or

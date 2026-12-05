@@ -89,8 +89,8 @@ C4Component
   and the hidden `ssh-proxy` command. The argument of `port forward` is parsed
   with `PortMapping`'s parser, and that of `port rm` as a port from 1 to 65535.
   `validate`, `network presets show`, `cert clean` and `--version`, which prints
-  the package version, run without the daemon. `init` connects only after it
-  checked that it may write `.firebrick.yml`. `cert trust` connects first, so
+  `firebrick_utils::version`, run without the daemon. `init` connects only after
+  it checked that it may write `.firebrick.yml`. `cert trust` connects first, so
   the daemon has created the localhost CA, and fails when `tls/ca.crt` isn't in
   the data directory. `network presets apply` takes one or more preset names,
   which clap checks against `presets::names`, and becomes a `network` allow
@@ -341,18 +341,18 @@ C4Component
     Rel(runtime, microsandbox, "Installs msb and libkrunfw")
 ```
 
-- `main` - Handles `--version`, which prints the package version, and `--help`
-  with clap and rejects any other argument. It then sets up logging to stdout
-  and to a daily log file in `$XDG_STATE_HOME/firebrick`, exits when the socket
-  is already in use, makes sure the microsandbox runtime and the SSH keys exist,
-  makes the microsandbox `db` directory readable by the user only, syncs the SSH
-  config and serves the API until `SIGINT` or `SIGTERM`, on Windows until
-  Ctrl-C, Ctrl-Break, the console closing or Windows shutting down. A handler
-  that can't be registered is logged as a warning and the daemon keeps waiting
-  for the others. Before serving, `server` reopens the port forwards of the
-  sandboxes that are running and removes the upgrade probes an earlier daemon
-  left behind. When it stops, their listeners close, and it waits up to 60
-  seconds for updates and upgrades of sandboxes that are still running.
+- `main` - Handles `--version`, which prints `firebrick_utils::version`, and
+  `--help` with clap and rejects any other argument. It then sets up logging to
+  stdout and to a daily log file in `$XDG_STATE_HOME/firebrick`, exits when the
+  socket is already in use, makes sure the microsandbox runtime and the SSH keys
+  exist, makes the microsandbox `db` directory readable by the user only, syncs
+  the SSH config and serves the API until `SIGINT` or `SIGTERM`, on Windows
+  until Ctrl-C, Ctrl-Break, the console closing or Windows shutting down. A
+  handler that can't be registered is logged as a warning and the daemon keeps
+  waiting for the others. Before serving, `server` reopens the port forwards of
+  the sandboxes that are running and removes the upgrade probes an earlier
+  daemon left behind. When it stops, their listeners close, and it waits up to
+  60 seconds for updates and upgrades of sandboxes that are still running.
 - `server` - Adapts `SandboxManagementService` to the modules below: it converts
   each request into plain values, calls `sandboxes`, `attach` or `tunnel`, and
   converts the result into a response. The conversions live in `convert`, the
@@ -976,16 +976,21 @@ C4Component
   only `unsafe` code in the workspace besides `fbkd`'s `set_var`.
   `netlog_socket_dir` and `clipboard_socket_dir` return the directories of the
   sockets behind the vsock routes, which never fall back to the temp directory.
-  The log, SSH and secrets paths are `None` when neither variable is an absolute
-  path, never the temp dir, and `missing_dir` returns the error the daemon would
-  exit with. `ipc` also holds the rule that only the same user and root may be
-  on the other end of the daemon socket on Unix. `sanitize_label` turns a
-  directory's leaf into a lowercase DNS label (or `sandbox` when nothing is
-  left), so the SSH host names and the name `fbk init` writes match, and
-  `strip_control` removes terminal control characters from guest output before
-  the daemon puts it in an error message or a log line. The crate root
-  re-exports these from private modules: `atomic_file`, `paths`, `private_fs`,
-  `process` for the daemon lock and stdio handles, and `text`.
+  `version` is the version `fbk` and `fbkd` report and compare: the package
+  version, followed by `-<commit>` when the build set `FIREBRICK_DEV_COMMIT`, as
+  `mise run install-dev` does with `git describe --always --dirty`, such as
+  `0.16.0-5683786c-dirty`. So a dev `fbk` also restarts a dev `fbkd` built from
+  another commit. The log, SSH and secrets paths are `None` when neither
+  variable is an absolute path, never the temp dir, and `missing_dir` returns
+  the error the daemon would exit with. `ipc` also holds the rule that only the
+  same user and root may be on the other end of the daemon socket on Unix.
+  `sanitize_label` turns a directory's leaf into a lowercase DNS label (or
+  `sandbox` when nothing is left), so the SSH host names and the name `fbk init`
+  writes match, and `strip_control` removes terminal control characters from
+  guest output before the daemon puts it in an error message or a log line. The
+  crate root re-exports these from private modules: `atomic_file`, `paths`,
+  `private_fs`, `process` for the daemon lock and stdio handles, `text` and
+  `version`.
 
 The image, init, mise setting, resources, network rules, mounts and clipboard
 setting apply when a sandbox is created. Changing them in `.firebrick.yml`
