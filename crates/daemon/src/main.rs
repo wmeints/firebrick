@@ -20,7 +20,7 @@ use firebrick_daemon::{certificate, runtime, sandboxes, server, ssh};
 /// The firebrick daemon. `fbk` starts it on demand, so it takes no arguments besides `--help`
 /// and `--version`.
 #[derive(Debug, Parser)]
-#[command(name = "fbkd", version)]
+#[command(name = "fbkd", version = firebrick_utils::version())]
 struct Cli {}
 
 /// Picks the data, log and microsandbox directories, then runs the daemon on a Tokio runtime.
@@ -155,13 +155,14 @@ mod tests {
     }
 
     #[test]
-    fn version_flag_prints_package_version() {
+    fn version_flag_prints_the_version() {
         let error = Cli::try_parse_from(["fbkd", "--version"]).unwrap_err();
 
         assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
-        assert_eq!(
-            error.to_string(),
-            format!("fbkd {}\n", env!("CARGO_PKG_VERSION"))
-        );
+        let expected = match option_env!("FIREBRICK_DEV_COMMIT") {
+            Some(commit) => format!("fbkd {}-{commit}\n", env!("CARGO_PKG_VERSION")),
+            None => format!("fbkd {}\n", env!("CARGO_PKG_VERSION")),
+        };
+        assert_eq!(error.to_string(), expected);
     }
 }

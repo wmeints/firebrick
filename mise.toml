@@ -88,6 +88,9 @@ fi
 [tasks.install-dev]
 description = "Install fbk and fbkd, and push the firebrick-base image to the local registry"
 depends = ["registry"]
+# Names the commit in the version of fbk and fbkd, such as 0.16.0-5683786c or
+# 0.16.0-5683786c-dirty; `--exclude` skips the tags, so it's always the hash.
+env = { FIREBRICK_DEV_COMMIT = "{{exec(command='git describe --always --dirty --exclude=*')}}" }
 # On Linux fbkd embeds Firebrick's guest kernel, like a release.
 run = '''
 #!/usr/bin/env bash

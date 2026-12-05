@@ -88,7 +88,9 @@ mise run install-dev
 ```
 
 The task starts a `registry` container on `127.0.0.1:5000` first when it isn't
-running, and needs Docker.
+running, and needs Docker. The binaries it installs report the commit they were
+built from in their version, with `-dirty` for uncommitted changes to tracked
+files, so `fbk --version` prints for example `fbk 0.16.0-5683786c-dirty`.
 
 The local registry speaks plain HTTP, so allow it in `config.json` in the
 microsandbox home (`$MSB_HOME`, or `~/.local/state/firebrick/msb`) before `fbkd`
