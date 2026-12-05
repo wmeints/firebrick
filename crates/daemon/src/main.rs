@@ -159,9 +159,10 @@ mod tests {
         let error = Cli::try_parse_from(["fbkd", "--version"]).unwrap_err();
 
         assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
-        assert_eq!(
-            error.to_string(),
-            format!("fbkd {}\n", firebrick_utils::version())
-        );
+        let expected = match option_env!("FIREBRICK_DEV_COMMIT") {
+            Some(commit) => format!("fbkd {}-{commit}\n", env!("CARGO_PKG_VERSION")),
+            None => format!("fbkd {}\n", env!("CARGO_PKG_VERSION")),
+        };
+        assert_eq!(error.to_string(), expected);
     }
 }

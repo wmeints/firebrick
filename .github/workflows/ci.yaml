@@ -93,6 +93,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Unit tests
+        # A dev commit, so the version tests fail when fbk or fbkd reports
+        # the package version instead of firebrick_utils::version.
+        env:
+          FIREBRICK_DEV_COMMIT: test1234
         run: cargo test --workspace
 
   # Builds, lints and unit tests the Windows port (ADR 0050). GitHub's Windows

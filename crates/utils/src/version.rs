@@ -27,8 +27,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_starts_with_the_package_version() {
-        assert!(version().starts_with(env!("CARGO_PKG_VERSION")));
+    fn version_is_the_package_version_with_the_dev_commit() {
+        let expected = match option_env!("FIREBRICK_DEV_COMMIT") {
+            Some(commit) => format!("{}-{commit}", env!("CARGO_PKG_VERSION")),
+            None => env!("CARGO_PKG_VERSION").to_string(),
+        };
+
+        assert_eq!(version(), expected);
     }
 
     #[test]

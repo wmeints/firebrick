@@ -723,7 +723,11 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(response.into_inner().version, firebrick_utils::version());
+        let expected = match option_env!("FIREBRICK_DEV_COMMIT") {
+            Some(commit) => format!("{}-{commit}", env!("CARGO_PKG_VERSION")),
+            None => env!("CARGO_PKG_VERSION").to_string(),
+        };
+        assert_eq!(response.into_inner().version, expected);
     }
 
     /// Serves a server on the endpoint until a client asks it to shut down, returning a weak
