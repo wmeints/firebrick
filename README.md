@@ -62,7 +62,7 @@ mise install
 | `mise run unit-tests`        | Run the unit tests.                                                                  |
 | `mise run integration-tests` | Run the integration tests that boot real VMs.                                        |
 | `mise run lint`              | Run the linter.                                                                      |
-| `mise run registry`          | Start the local image registry on `127.0.0.1:5500`.                                  |
+| `mise run registry`          | Start the local image registry on `0.0.0.0:5500`.                                    |
 | `mise run install-dev`       | Install `fbk` and `fbkd`, and push the `firebrick-base` image to the local registry. |
 | `cargo fmt --all`            | Format the code.                                                                     |
 
@@ -87,7 +87,7 @@ development build, install the binaries and push an image built from the
 mise run install-dev
 ```
 
-The task starts a `registry` container on `127.0.0.1:5500` first when it isn't
+The task starts a `registry` container on `0.0.0.0:5500` first when it isn't
 running, and needs Docker. The binaries it installs report the commit they were
 built from in their version, with `-dirty` for uncommitted changes to tracked
 files, so `fbk --version` prints for example `fbk 0.16.0-5683786c-dirty`.
