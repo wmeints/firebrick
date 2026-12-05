@@ -70,18 +70,25 @@ cargo test -p firebrick-daemon --features vm-tests
 run_windows = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vm-tests.ps1"
 
 [tasks.registry]
-description = "Make sure the local image registry serves on 127.0.0.1:5000"
+description = "Make sure the local image registry serves on 127.0.0.1:5500"
 # mise renders the script as a Tera template, so it can't use docker's Go
 # template formats.
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+# Port 5000 clashes with the AirPlay Receiver on macOS, so a container left
+# from an older version on another port is replaced. `docker port` prints
+# nothing for a stopped container, so this reads the configured binding.
+if [ -n "$(docker ps -aq --filter name='^registry$')" ] &&
+  ! docker container inspect registry | grep -q '"HostPort": "5500"'; then
+  docker rm -fv registry >/dev/null
+fi
 if [ -n "$(docker ps -q --filter name='^registry$')" ]; then
   exit 0
 elif [ -n "$(docker ps -aq --filter name='^registry$')" ]; then
   docker start registry >/dev/null
 else
-  docker run -d -p 127.0.0.1:5000:5000 --name registry registry:2 >/dev/null
+  docker run -d -p 127.0.0.1:5500:5000 --name registry registry:2 >/dev/null
 fi
 '''
 
@@ -101,12 +108,12 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 cargo install --locked --path crates/cli
 cargo install --locked --path crates/daemon
-docker build -t localhost:5000/firebrick-base:dev .
-docker push localhost:5000/firebrick-base:dev
+docker build -t localhost:5500/firebrick-base:dev .
+docker push localhost:5500/firebrick-base:dev
 '''
 run_windows = [
   "cargo install --locked --path crates/cli",
   "cargo install --locked --path crates/daemon",
-  "docker build -t localhost:5000/firebrick-base:dev .",
-  "docker push localhost:5000/firebrick-base:dev",
+  "docker build -t localhost:5500/firebrick-base:dev .",
+  "docker push localhost:5500/firebrick-base:dev",
 ]

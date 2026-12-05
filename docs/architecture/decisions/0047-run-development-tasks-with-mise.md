@@ -20,9 +20,9 @@ The alternatives were the `cargo xtask` pattern, a task runner such as `just` or
 
 - The development tasks are mise tasks in `mise.toml`: `lint`, `unit-tests` and
   `integration-tests` run the commands the aliases ran, `registry` starts the
-  `registry:2` container on `127.0.0.1:5000` when it isn't running, and
+  `registry:2` container on `127.0.0.1:5500` when it isn't running, and
   `install-dev` depends on `registry`, installs `fbk` and `fbkd` and pushes the
-  image as `localhost:5000/firebrick-base:dev`.
+  image as `localhost:5500/firebrick-base:dev`.
 - mise already installs the toolchain (`mise install`), so its tasks need no
   extra tool, unlike `just` or `cargo-make`. The tasks are chains of commands
   with little logic, which a shell script does in a few lines; an `xtask` crate
