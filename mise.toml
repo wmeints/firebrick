@@ -77,10 +77,11 @@ run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 # Port 5000 clashes with the AirPlay Receiver on macOS, so a container left
-# from an older version on another port is replaced.
+# from an older version on another port is replaced. `docker port` prints
+# nothing for a stopped container, so this reads the configured binding.
 if [ -n "$(docker ps -aq --filter name='^registry$')" ] &&
-  [ "$(docker port registry 5000/tcp 2>/dev/null)" != 127.0.0.1:5500 ]; then
-  docker rm -f registry >/dev/null
+  ! docker container inspect registry | grep -q '"HostPort": "5500"'; then
+  docker rm -fv registry >/dev/null
 fi
 if [ -n "$(docker ps -q --filter name='^registry$')" ]; then
   exit 0
