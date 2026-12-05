@@ -62,7 +62,7 @@ mise install
 | `mise run unit-tests`        | Run the unit tests.                                                                  |
 | `mise run integration-tests` | Run the integration tests that boot real VMs.                                        |
 | `mise run lint`              | Run the linter.                                                                      |
-| `mise run registry`          | Start the local image registry on `127.0.0.1:5000`.                                  |
+| `mise run registry`          | Start the local image registry on `127.0.0.1:5500`.                                  |
 | `mise run install-dev`       | Install `fbk` and `fbkd`, and push the `firebrick-base` image to the local registry. |
 | `cargo fmt --all`            | Format the code.                                                                     |
 
@@ -81,13 +81,13 @@ The default sandbox image is the `firebrick-base` image of the same release, so
 it doesn't exist for a version that hasn't been released yet. To run a
 development build, install the binaries and push an image built from the
 [`Dockerfile`](Dockerfile) to a local registry, then set `image` in
-`.firebrick.yml` to `localhost:5000/firebrick-base:dev`:
+`.firebrick.yml` to `localhost:5500/firebrick-base:dev`:
 
 ```sh
 mise run install-dev
 ```
 
-The task starts a `registry` container on `127.0.0.1:5000` first when it isn't
+The task starts a `registry` container on `127.0.0.1:5500` first when it isn't
 running, and needs Docker. The binaries it installs report the commit they were
 built from in their version, with `-dirty` for uncommitted changes to tracked
 files, so `fbk --version` prints for example `fbk 0.16.0-5683786c-dirty`.
@@ -97,7 +97,7 @@ microsandbox home (`$MSB_HOME`, or `~/.local/state/firebrick/msb`) before `fbkd`
 starts:
 
 ```json
-{ "registries": { "hosts": { "localhost:5000": { "insecure": true } } } }
+{ "registries": { "hosts": { "localhost:5500": { "insecure": true } } } }
 ```
 
 ### Workspace layout
