@@ -67,7 +67,8 @@ library_name() {
 # Creates the directory <path> and prints its absolute path. macOS's realpath
 # has no -m for a path that doesn't exist.
 absolute_path() {
-  mkdir -p "$1" && cd "$1" && pwd
+  # With CDPATH set, cd would print the directory too.
+  mkdir -p "$1" && CDPATH='' cd -- "$1" && pwd
 }
 
 # Runs sha256sum, or shasum on macOS, which has no sha256sum.

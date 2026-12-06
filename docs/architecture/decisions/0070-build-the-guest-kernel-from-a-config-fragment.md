@@ -59,20 +59,19 @@ fragment, to every user on Linux, Windows and macOS:
   is then a 64 KiB-aligned `.krunfw` section, and `krunfw_get_kernel` returns a
   pointer into it. The script downloads `msb-windows-x86_64.exe` and checks it
   the same way.
-- On macOS, ``libkrunfw.5.dylib`` embeds the same aarch64 Linux kernel. The
-  kernel only builds on Linux and the dylib only links on macOS, so the build is
-  split as in microsandbox's release, which builds the kernel bundle
-  (``kernel.c``) with ``make`` on aarch64 Linux and links it on a macOS runner
-  with ``cc -shared -Wl,-headerpad_max_install_names``. `scripts/kernel.sh
-  libkrunfw
-  <dir> darwin` builds the bundle on aarch64 Linux, with the fragment and the
-  check, and `scripts/kernel.sh dylib <dir>` links it on macOS, for macOS 14
-  and later like microsandbox's `msb`. The script downloads
+- On macOS, `libkrunfw.5.dylib` embeds the same aarch64 Linux kernel. The kernel
+  only builds on Linux and the dylib only links on macOS, so the build is split
+  as in microsandbox's release, which builds the kernel bundle (`kernel.c`) with
+  `make` on aarch64 Linux and links it on a macOS runner with `cc -shared
+  -Wl,-headerpad_max_install_names`. The command `scripts/kernel.sh
+  libkrunfw <dir> darwin` builds the bundle on aarch64 Linux, with the fragment
+  and the check, and `scripts/kernel.sh dylib <dir>` links it on macOS, for
+  macOS 14 and later like microsandbox's `msb`. The script downloads
   `msb-darwin-aarch64` and checks it the same way. Locally, `mise run kernel`
-  builds the bundle in an aarch64 Docker container, with the sources in a
-  Docker volume because macOS's file system is case-insensitive, and links the
-  dylib on the host. Linking a Mach-O dylib on Linux would save the macOS job,
-  but needs a cross linker and an SDK that microsandbox's build doesn't use.
+  builds the bundle in an aarch64 Docker container, with the sources in a Docker
+  volume because macOS's file system is case-insensitive, and links the dylib on
+  the host. Linking a Mach-O dylib on Linux would save the macOS job, but needs
+  a cross linker and an SDK that microsandbox's build doesn't use.
 - The reusable workflow `kernel.yaml` builds the pair for x86_64 and aarch64
   Linux, x86_64 Windows and Apple Silicon macOS, all on Linux runners, except
   for a job on a macOS runner that links the dylib. Runs on `main` cache the
@@ -91,9 +90,9 @@ fragment, to every user on Linux, Windows and macOS:
 - There is no opt-in: every user gets the same kernel.
 
 The Windows build was tested by hand: the kernel `vm-test` passes with it on
-Windows 11 with WHP. The macOS build is tested by hand too, with `mise run
-integration-tests` on an Apple Silicon Mac, because GitHub's macOS runners can't
-boot nested VMs.
+Windows 11 with WHP. The macOS build has to pass `mise run integration-tests` on
+an Apple Silicon Mac before a release ships it, because GitHub's macOS runners
+can't boot nested VMs; that run is still to be done.
 
 ## Consequences
 
@@ -120,7 +119,9 @@ boot nested VMs.
   so a change to the kernel needs a run of `mise run integration-tests` on a
   Windows host. The same holds for macOS, whose runners can't boot nested VMs.
 - Every run of `kernel.yaml`, also for a pull request, takes a macOS runner for
-  the link and builds the aarch64 kernel a second time, for the bundle.
+  the link and builds the aarch64 kernel a second time, for the bundle. CI's
+  Linux integration tests wait for the whole workflow, so a slow or failing
+  macOS job delays or skips them too.
 - The Windows DLL is linked with another toolchain than microsandbox's, so a
   change in how `libkrun` loads it on Windows could break it without breaking
   microsandbox's. Linking with MSVC would need a second job on a Windows runner
