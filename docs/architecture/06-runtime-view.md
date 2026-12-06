@@ -584,8 +584,9 @@ In the same step fbkd therefore writes each certificate of the two files that
 the bundle keeps to its own `/etc/ssl/certs/firebrick-<file>-<n>.pem`, after
 removing the ones of an earlier boot, and runs `openssl rehash /etc/ssl/certs`.
 When the image has no `openssl` or no `/etc/ssl/certs`, or the script fails,
-fbkd logs a warning naming the sandbox and the reason; the bundle is written
-before the step needs `openssl`, and the system bundle still holds the CAs.
+fbkd logs a warning naming the sandbox and the reason; the bundle is first
+written with every certificate, before the step needs `openssl`, and the system
+bundle still holds the CAs.
 
 microsandbox has no API to turn on `trust_host_cas` for an existing sandbox, so
 one created before fbkd set it gets the host's roots the next time it's

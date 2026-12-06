@@ -34,6 +34,11 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 /// files to its own `firebrick-<file>-<n>.pem` in the directory at `$2`, after removing the ones
 /// of an earlier boot, and (re)creates the directory's hash links.
 ///
+/// Only `BEGIN CERTIFICATE` blocks are carried over, not OpenSSL's `TRUSTED CERTIFICATE` form,
+/// which none of the system bundles uses. The bundle is first written with every certificate and
+/// then replaced with the checked one,
+/// so a script that times out while checking still leaves a complete bundle behind.
+///
 /// Both leave out a certificate that names itself as its issuer but whose own key doesn't verify
 /// its signature, such as a legacy root signed with MD2 from the Windows root store, which the
 /// guest agent also appends to the system bundle, and print its subject on stdout. Node ignores
@@ -73,6 +78,13 @@ for file in "$@"; do
   [ -f "$file" ] && split "$file" "$work/extra/firebrick-$(basename "$file" .pem)-"
 done
 mkdir -p "${bundle%/*}"
+: > "$bundle.tmp"
+for cert in "$work"/system/*.pem "$work"/extra/*.pem; do
+  [ -f "$cert" ] || continue
+  cat "$cert" >> "$bundle.tmp"
+done
+chmod 644 "$bundle.tmp"
+mv -f "$bundle.tmp" "$bundle"
 : > "$bundle.tmp"
 for cert in "$work"/system/*.pem "$work"/extra/*.pem; do
   [ -f "$cert" ] || continue
