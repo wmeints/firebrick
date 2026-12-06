@@ -1,7 +1,8 @@
 set -e
 bundle=$1
 dir=$2
-shift 2
+systems=$3
+shift 3
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/system" "$work/extra"
@@ -35,8 +36,11 @@ check() {
     > "$work/verify" 2>&1 || :
   awk -v from="$from" -v dropped="$work/dropped" '
     FNR == NR { pending[$0] = 1; next }
-    /^error 7 at 0 depth / { bad = 1; next }
-    /^error [0-9]+ at [0-9]+ depth / { next }
+    /^error [0-9]+ at [0-9]+ depth / {
+      if (other_line == FNR - 1) other = ""
+      if ($2 == 7 && $4 == 0) bad = 1
+      next
+    }
     /^error .*: verification failed$/ {
       cert = $0
       sub(/^error /, "", cert)
@@ -48,7 +52,7 @@ check() {
     }
     /: OK$/ { cert = $0; sub(/: OK$/, "", cert); delete pending[cert]; bad = 0; next }
     error == "" && /[Ee]rror/ { error = $0 }
-    other == "" { other = $0 }
+    other == "" { other = $0; other_line = FNR }
     END {
       for (cert in pending) unchecked++
       if (!unchecked) exit
@@ -58,8 +62,7 @@ check() {
   ' "$work/certs" "$work/verify"
 }
 system=
-for candidate in ${FIREBRICK_SYSTEM_BUNDLES-/etc/ssl/certs/ca-certificates.crt \
-  /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem}; do
+for candidate in $systems; do
   [ -f "$candidate" ] || continue
   system=$candidate
   split "$system" "$work/system/"
@@ -74,9 +77,8 @@ command -v openssl >/dev/null 2>&1 || {
   echo "openssl is not installed, so $bundle holds every certificate unchecked and $dir has none of them" >&2
   exit 1
 }
-[ -z "$system" ] || check "$system" "$work"/system/*.pem
+check "$system" "$work"/system/*.pem
 for file in "$@"; do
-  [ -f "$file" ] || continue
   check "$file" "$(prefix "$file")"*.pem
 done
 while IFS= read -r cert; do

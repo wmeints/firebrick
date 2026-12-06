@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tempfile::TempDir;
@@ -54,28 +55,28 @@ impl Guest {
         self.root.path().join(name)
     }
 
-    /// Runs the script with the stub first on `PATH`.
+    /// Runs the script with the stub first on `PATH`. The system bundles it looks for start with
+    /// one the guest doesn't have.
     fn run(&self) -> Output {
         let path = format!(
             "{}:{}",
             self.path("bin").display(),
             std::env::var("PATH").unwrap()
         );
+        let systems = format!(
+            "{} {}",
+            self.path("missing.crt").display(),
+            self.path("system.crt").display()
+        );
         Command::new("sh")
             .arg("-c")
             .arg(SCRIPT)
             .arg("trust-cas")
-            .args(
-                [
-                    "bundle/ca-certificates.crt",
-                    "certs",
-                    "host-cas.pem",
-                    "ca.pem",
-                ]
-                .map(|name| self.path(name)),
-            )
+            .arg(self.path("bundle/ca-certificates.crt"))
+            .arg(self.path("certs"))
+            .arg(systems)
+            .args(["host-cas.pem", "ca.pem"].map(|name| self.path(name)))
             .env("PATH", path)
-            .env("FIREBRICK_SYSTEM_BUNDLES", self.path("system.crt"))
             .env("TMPDIR", self.path("tmp"))
             .output()
             .unwrap()
@@ -130,7 +131,7 @@ fn a_script_killed_while_checking_leaves_the_bundle_with_every_certificate() {
 
     let output = guest.run();
 
-    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(output.status.signal(), Some(9), "{output:?}");
     assert_eq!(guest.bundle(), ALL);
 }
 
@@ -154,11 +155,41 @@ esac"#;
 }
 
 #[test]
-fn a_verify_without_a_verdict_for_a_certificate_reports_its_file() {
-    // Prints a verdict for the first certificate of each file only.
+fn a_verify_that_cant_read_a_file_reports_its_first_error_line() {
+    // The CA file is the last option.
     let openssl = format!(
         r#"case $1 in
-verify) shift {VERIFY_OPTIONS}; echo "$1: OK"; echo 'something unexpected' ;;
+verify) echo 'Loading the CA file'; echo "Error loading file ${VERIFY_OPTIONS}"; exit 1 ;;
+esac"#
+    );
+    let guest = Guest::new(&openssl);
+
+    let output = guest.run();
+
+    assert!(output.status.success(), "{output:?}");
+    let expected = ["system.crt", "host-cas.pem", "ca.pem"]
+        .map(|name| {
+            let file = guest.path(name);
+            let file = file.display();
+            format!("unchecked {file}: Error loading file {file}\n")
+        })
+        .concat();
+    assert_eq!(stdout(&output), expected);
+    assert_eq!(guest.bundle(), ALL);
+}
+
+#[test]
+fn a_verify_without_a_verdict_for_a_certificate_reports_its_file() {
+    // Prints a verdict for the first certificate of each file only: a failure that keeps it,
+    // after its subject.
+    let openssl = format!(
+        r#"case $1 in
+verify)
+  shift {VERIFY_OPTIONS}
+  echo "CN = First"
+  echo "error 20 at 0 depth lookup: unable to get local issuer certificate"
+  echo "error $1: verification failed"
+  echo 'something unexpected' ;;
 esac"#
     );
     let guest = Guest::new(&openssl);

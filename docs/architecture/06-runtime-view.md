@@ -575,9 +575,13 @@ and fbkd warns that the certificate directory has none of them.
 The script writes the bundle with every certificate before it checks any, and
 replaces it with the checked one afterwards, so a sandbox with a network always
 has a complete bundle at `/etc/firebrick/ca-certificates.crt`, even when the
-30-second limit of the script runs out during the check. fbkd then warns that
-the bundle may still hold the certificates that don't verify and that the
-certificate directory may lack some of the CAs.
+30-second limit of the script runs out during the check. microsandbox drops the
+output of a script that times out, and fbkd can't tell at which step it was, so
+it warns that the bundle may be missing, be left from an earlier boot or still
+hold the certificates that don't verify, that the certificate directory may lack
+some of the CAs, and that the certificates left out or kept unchecked aren't
+listed. The system bundles the script looks for are an argument from fbkd, not
+an environment variable, so a variable of the sandbox can't change them.
 
 microsandbox points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
 `NODE_EXTRA_CA_CERTS` at the system bundle only with TLS interception, so fbkd

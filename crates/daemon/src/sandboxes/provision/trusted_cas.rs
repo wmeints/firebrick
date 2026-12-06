@@ -28,9 +28,16 @@ const BUNDLE_VARS: [&str; 4] = [
 /// How long adding the CAs gets in the sandbox.
 const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Writes Firebrick's bundle at `$1`: the certificates of the first system bundle the image has
-/// (Debian, Ubuntu and Alpine; RHEL and Fedora; SUSE, or the files in
-/// `$FIREBRICK_SYSTEM_BUNDLES` when it is set) followed by those of the PEM files after `$2` that
+/// The system bundles of the images, in the order the [`SCRIPT`] looks for them: Debian, Ubuntu
+/// and Alpine; RHEL and Fedora; SUSE.
+const SYSTEM_BUNDLES: [&str; 3] = [
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+];
+
+/// Writes Firebrick's bundle at `$1`: the certificates of the first of the system bundles in `$3`,
+/// separated by spaces, that the image has, followed by those of the PEM files after `$3` that
 /// exist, replacing the old bundle at once. Then writes each certificate of those files to its
 /// own `firebrick-<file>-<n>.pem` in the directory at `$2`, after removing the ones of an earlier
 /// boot, and (re)creates the directory's hash links.
@@ -51,7 +58,8 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 /// check a file, because it rejects an option, such as OpenSSL 1.0.2, which has no
 /// `-auth_level`, can't read the file or prints neither an `: OK` nor a `verification failed`
 /// line for one of its certificates, every certificate of the file stays and the script prints
-/// `unchecked <file>: <openssl's first error line>`. When `openssl` is missing, the script exits
+/// `unchecked <file>: <openssl's first error line>`, or its first other line that isn't the
+/// subject OpenSSL prints before a certificate's error. When `openssl` is missing, the script exits
 /// non-zero after writing the unchecked bundle. `openssl rehash` warns about the bundles, which
 /// hold more than one certificate, so its output is only shown on failure.
 const SCRIPT: &str = include_str!("trusted_cas.sh");
@@ -124,25 +132,26 @@ pub async fn apply(sb: &Sandbox) {
     }
 }
 
-/// Returns the warning for the error of [`link`] in the sandbox with the name. A timeout comes
-/// after the script wrote the bundle with every certificate, so it names the steps that may not
-/// have finished instead.
+/// Returns the warning for the error of [`link`] in the sandbox with the name. A timeout can come
+/// at any step of the script and loses what it printed, so it names what may be wrong instead.
 fn failure(sandbox: &str, err: &LinkError) -> String {
     match err {
         LinkError::Exec(MicrosandboxError::ExecTimeout(limit)) => format!(
             "adding the host's root CAs and the TLS interception CA in sandbox {sandbox} took \
-             longer than {limit:?}: {BUNDLE_PATH} holds every certificate, but may still hold \
-             the ones whose signature doesn't verify, and {CERT_DIR} may lack some of the CAs"
+             longer than {limit:?}: {BUNDLE_PATH} may be missing, be left from an earlier boot \
+             or still hold certificates whose signature doesn't verify, {CERT_DIR} may lack some \
+             of the CAs, and the certificates the script left out or kept unchecked aren't listed"
         ),
         _ => format!(
-            "failed to write {BUNDLE_PATH} or add the host's root CAs and the TLS interception \
-             CA to {CERT_DIR} in sandbox {sandbox}: {err}"
+            "couldn't finish writing {BUNDLE_PATH} and adding the host's root CAs and the TLS \
+             interception CA to {CERT_DIR} in sandbox {sandbox}: {err}"
         ),
     }
 }
 
 /// Runs the [`SCRIPT`] as root and logs the certificates it left out or kept unchecked.
 async fn link(sb: &Sandbox) -> Result<(), LinkError> {
+    let systems = SYSTEM_BUNDLES.join(" ");
     let output = sb
         .exec_with("sh", |exec| {
             exec.args([
@@ -151,6 +160,7 @@ async fn link(sb: &Sandbox) -> Result<(), LinkError> {
                 "trust-cas",
                 BUNDLE_PATH,
                 CERT_DIR,
+                systems.as_str(),
                 HOST_CAS_PATH,
                 INTERCEPTION_CA_PATH,
             ])
@@ -244,15 +254,22 @@ mod tests {
     }
 
     #[test]
-    fn failure_of_a_timeout_says_the_bundle_holds_every_certificate() {
+    fn failure_of_a_timeout_names_what_may_not_have_finished() {
         let err = LinkError::Exec(MicrosandboxError::ExecTimeout(SCRIPT_TIMEOUT));
         let warning = failure("dev", &err);
 
-        assert!(warning.contains("took longer than 30s"), "{warning}");
         assert!(
-            warning.contains(&format!("{BUNDLE_PATH} holds every certificate")),
+            warning.contains("in sandbox dev took longer than 30s"),
             "{warning}"
         );
-        assert!(!warning.contains("failed to write"), "{warning}");
+        assert!(
+            warning.contains(&format!("{BUNDLE_PATH} may be missing")),
+            "{warning}"
+        );
+        assert!(
+            warning.contains(&format!("{CERT_DIR} may lack some of the CAs")),
+            "{warning}"
+        );
+        assert!(!warning.contains("couldn't finish writing"), "{warning}");
     }
 }
