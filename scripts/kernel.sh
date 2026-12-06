@@ -6,21 +6,24 @@
 #       Prints the locked microsandbox version, the libkrunfw commit it pins
 #       and the hash of the config fragment, as key=value lines for
 #       $GITHUB_OUTPUT.
-#   scripts/kernel.sh libkrunfw <dir>
-#       Builds libkrunfw with kernel/firebrick.config merged into its config,
-#       and copies the library into <dir>. Fails when `make olddefconfig`
-#       drops an option of the fragment.
-#   scripts/kernel.sh runtime <dir>
-#       Downloads the msb of the locked microsandbox version into <dir>, after
-#       checking it against the release's checksums. <dir> then holds the pair
-#       that MSB_EMBED_ARTIFACTS_DIR embeds in fbkd.
-#   scripts/kernel.sh current <dir>
-#       Exits 0 when <dir> holds the library of the pinned libkrunfw commit,
-#       built with the current fragment and script.
+#   scripts/kernel.sh libkrunfw <dir> [linux|windows]
+#       Builds libkrunfw for the OS with kernel/firebrick.config merged into
+#       its config, and copies the library into <dir>. Fails when `make
+#       olddefconfig` drops an option of the fragment.
+#   scripts/kernel.sh runtime <dir> [linux|windows]
+#       Downloads the msb of the locked microsandbox version for the OS into
+#       <dir>, after checking it against the release's checksums. <dir> then
+#       holds the pair that MSB_EMBED_ARTIFACTS_DIR embeds in fbkd.
+#   scripts/kernel.sh current <dir> [linux|windows]
+#       Exits 0 when <dir> holds the library for the OS of the pinned libkrunfw
+#       commit, built with the current fragment and script.
 #
-# Only Linux hosts build the kernel, for their own architecture. The build
-# needs make, gcc, bc, bison, flex, libelf, python3-pyelftools, pahole, curl
-# and patch. KERNEL_WORK_DIR (default target/kernel) holds the sources.
+# The OS defaults to the host's. Only Linux hosts build the kernel: for their
+# own architecture, or with `windows` the x86_64 libkrunfw.dll, which MinGW
+# cross-compiles. The build needs make, gcc, bc, bison, flex, libelf,
+# python3-pyelftools, pahole, curl and patch, and for Windows
+# gcc-mingw-w64-x86-64. KERNEL_WORK_DIR (default target/kernel) holds the
+# sources.
 set -euo pipefail
 # Fail in command substitutions too.
 shopt -s inherit_errexit
@@ -34,6 +37,24 @@ LIBKRUNFW_REPO=https://github.com/superradcompany/libkrunfw
 die() {
   echo "error: $*" >&2
   exit 1
+}
+
+# Prints the OS of the host: linux, windows (Git Bash) or another uname.
+host_os() {
+  case $(uname -s) in
+    Linux) echo linux ;;
+    MINGW* | MSYS* | CYGWIN*) echo windows ;;
+    *) uname -s | tr '[:upper:]' '[:lower:]' ;;
+  esac
+}
+
+# Prints the file name of libkrunfw for <os>, as a glob for the Linux version.
+library_name() {
+  case $1 in
+    linux) echo 'libkrunfw.so.*' ;;
+    windows) echo libkrunfw.dll ;;
+    *) die "no Firebrick kernel for $1" ;;
+  esac
 }
 
 # Prints the version of the microsandbox crate in Cargo.lock.
@@ -57,9 +78,9 @@ fragment_hash() {
   cat "$FRAGMENT" "$ROOT/scripts/kernel.sh" | sha256sum | cut -c1-16
 }
 
-# Prints the stamp that identifies a kernel build.
+# Prints the stamp that identifies a kernel build of <commit> for <os>.
 stamp() {
-  echo "libkrunfw=$1 fragment=$(fragment_hash)"
+  echo "libkrunfw=$1 os=$2 fragment=$(fragment_hash)"
 }
 
 cmd_pin() {
@@ -94,9 +115,9 @@ check_config() {
   fi
 }
 
-# Builds libkrunfw at <commit> in <source> and copies the library into <out>.
+# Builds libkrunfw at <commit> for <os> in <source> and copies the library into <out>.
 build_libkrunfw() {
-  local commit=$1 source=$2 out=$3 kernel library
+  local commit=$1 os=$2 source=$3 out=$4 kernel built library make_args=()
   # Keeps the downloaded kernel tarball of an earlier build.
   mkdir -p "$source"
   find "$source" -mindepth 1 -maxdepth 1 ! -name tarballs -exec rm -rf {} +
@@ -106,60 +127,79 @@ build_libkrunfw() {
   "${git[@]}" fetch -q --depth 1 "$LIBKRUNFW_REPO" "$commit"
   "${git[@]}" checkout -q FETCH_HEAD
   kernel=$(awk '/^KERNEL_VERSION *=/ { print $3; exit }' "$source/Makefile")
-  library=libkrunfw.so.$(awk '/^FULL_VERSION *=/ { print $3; exit }' "$source/Makefile")
+  if [ "$os" = windows ]; then
+    # libkrunfw's Windows config, linked into a DLL by MinGW instead of MSVC.
+    make_args=(OS=Windows WINDOWS_TOOLCHAIN=mingw)
+    built=libkrunfw-windows.dll
+    library=libkrunfw.dll
+  else
+    built=libkrunfw.so.$(awk '/^FULL_VERSION *=/ { print $3; exit }' "$source/Makefile")
+    library=$built
+  fi
   # Downloads and patches the kernel and applies libkrunfw's config. libkrunfw's
   # Makefile passes $(MAKEFLAGS) on as arguments, so it runs without -C.
-  (cd "$source" && make "$kernel")
+  (cd "$source" && make "${make_args[@]}" "$kernel")
   (cd "$source/$kernel" && ./scripts/kconfig/merge_config.sh -m .config "$FRAGMENT")
   make -C "$source/$kernel" olddefconfig
   check_config "$source/$kernel/.config"
-  (cd "$source" && make -j"$(nproc)")
+  (cd "$source" && make -j"$(nproc)" "${make_args[@]}")
   mkdir -p "$out"
-  rm -f "$out"/libkrunfw.so.*
-  cp "$source/$library" "$out/"
+  rm -f "$out"/libkrunfw.so.* "$out/libkrunfw.dll"
+  cp "$source/$built" "$out/$library"
 }
 
 cmd_libkrunfw() {
-  local out=$1 commit
-  [ "$(uname -s)" = Linux ] || die "the kernel builds only on Linux"
+  local out=$1 os=$2 commit
+  [ "$(host_os)" = linux ] || die "the kernel builds only on Linux"
+  library_name "$os" >/dev/null
+  if [ "$os" = windows ] && [ "$(uname -m)" != x86_64 ]; then
+    die "the Windows kernel builds only on x86_64"
+  fi
   commit=$(libkrunfw_commit "$(microsandbox_version)")
   [ -n "$commit" ] || die "microsandbox pins no vendor/libkrunfw commit"
-  build_libkrunfw "$commit" "$WORK_DIR/libkrunfw" "$out"
-  stamp "$commit" >"$out/.kernel-stamp"
+  build_libkrunfw "$commit" "$os" "$WORK_DIR/libkrunfw" "$out"
+  stamp "$commit" "$os" >"$out/.kernel-stamp"
 }
 
 cmd_runtime() {
-  local out=$1 version arch base work
+  local out=$1 os=$2 version asset msb base work
   version=$(microsandbox_version)
-  arch=$(uname -m)
+  case $os in
+    linux) asset=msb-linux-$(uname -m) msb=msb ;;
+    windows) asset=msb-windows-$(uname -m).exe msb=msb.exe ;;
+    *) die "no Firebrick kernel for $os" ;;
+  esac
   base="$MICROSANDBOX_REPO/releases/download/v$version"
   work=$(mktemp -d)
   curl -fsSL --retry 3 -o "$work/checksums.sha256" "$base/checksums.sha256"
-  grep -E "[ *]msb-linux-$arch\$" "$work/checksums.sha256" >"$work/msb.sha256" ||
-    die "the checksums of microsandbox v$version have no msb-linux-$arch"
-  if [ -f "$out/msb" ]; then
-    cp "$out/msb" "$work/msb-linux-$arch"
+  grep -E "[ *]$asset\$" "$work/checksums.sha256" >"$work/msb.sha256" ||
+    die "the checksums of microsandbox v$version have no $asset"
+  if [ -f "$out/$msb" ]; then
+    cp "$out/$msb" "$work/$asset"
   fi
   if ! (cd "$work" && sha256sum --status -c msb.sha256 2>/dev/null); then
-    curl -fsSL --retry 3 -o "$work/msb-linux-$arch" "$base/msb-linux-$arch"
+    curl -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
     (cd "$work" && sha256sum -c msb.sha256 >&2)
   fi
   mkdir -p "$out"
-  install -m 755 "$work/msb-linux-$arch" "$out/msb"
+  install -m 755 "$work/$asset" "$out/$msb"
   rm -rf "$work"
 }
 
 cmd_current() {
-  local out=$1 commit
+  local out=$1 os=$2 commit library
+  library=$(library_name "$os")
   commit=$(libkrunfw_commit "$(microsandbox_version)")
-  [ -f "$out/.kernel-stamp" ] && [ "$(cat "$out/.kernel-stamp")" = "$(stamp "$commit")" ]
+  # compgen expands the glob in the name of the Linux library.
+  compgen -G "$out/$library" >/dev/null &&
+    [ -f "$out/.kernel-stamp" ] && [ "$(cat "$out/.kernel-stamp")" = "$(stamp "$commit" "$os")" ]
 }
 
 case ${1:-} in
   pin) cmd_pin ;;
   libkrunfw | runtime | current)
-    [ $# -eq 2 ] || die "usage: $0 $1 <dir>"
-    "cmd_$1" "$(realpath -m "$2")"
+    [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: $0 $1 <dir> [linux|windows]"
+    "cmd_$1" "$(realpath -m "$2")" "${3:-$(host_os)}"
     ;;
-  *) die "usage: $0 pin | libkrunfw <dir> | runtime <dir> | current <dir>" ;;
+  *) die "usage: $0 pin | libkrunfw|runtime|current <dir> [linux|windows]" ;;
 esac

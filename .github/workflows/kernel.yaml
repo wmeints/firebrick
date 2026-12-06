@@ -2,8 +2,9 @@ name: Kernel
 
 # Builds microsandbox's guest kernel (libkrunfw) with the options in
 # kernel/firebrick.config, and pairs it with the msb of the locked microsandbox
-# version (ADR 0070). ci.yaml and release.yaml call this workflow and embed the
-# pair in fbkd through MSB_EMBED_ARTIFACTS_DIR.
+# version, for the Linux targets and x86_64 Windows (ADR 0070). ci.yaml and
+# release.yaml call this workflow and embed the pair in fbkd through
+# MSB_EMBED_ARTIFACTS_DIR.
 on:
   workflow_call:
     inputs:
@@ -27,15 +28,21 @@ jobs:
     env:
       CACHE_TRUSTED: ${{ inputs.ref == '' && github.ref == 'refs/heads/main' }}
     strategy:
-      # A failing architecture shouldn't cancel the other's build.
+      # A failing target shouldn't cancel the others' builds.
       fail-fast: false
       matrix:
         include:
-          # Each target builds natively; the kernel build doesn't cross-compile.
+          # The Linux targets build natively. MinGW cross-compiles Windows'
+          # libkrunfw.dll on Linux, since the kernel only builds there.
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-24.04
+            os: linux
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
+            os: linux
+          - target: x86_64-pc-windows-msvc
+            runner: ubuntu-24.04
+            os: windows
     steps:
       # The cached build checks out main's own commit, never a requested ref.
       - name: Check out main
@@ -66,6 +73,7 @@ jobs:
         with:
           path: |
             target/firebrick-runtime/libkrunfw.so.*
+            target/firebrick-runtime/libkrunfw.dll
             target/firebrick-runtime/.kernel-stamp
           key: libkrunfw-${{ matrix.target }}-${{ steps.pin.outputs.libkrunfw }}-${{ steps.pin.outputs.fragment }}
 
@@ -76,13 +84,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y make gcc bc bison flex libelf-dev python3-pyelftools dwarves curl patch cpio xz-utils
 
+      # MinGW links Windows' libkrunfw.dll.
+      - name: Install MinGW
+        if: matrix.os == 'windows' && (env.CACHE_TRUSTED != 'true' || steps.cache.outputs.cache-hit != 'true')
+        run: sudo apt-get install -y gcc-mingw-w64-x86-64
+
       # Fails when `make olddefconfig` drops an option of the fragment.
       - name: Build libkrunfw
         if: env.CACHE_TRUSTED != 'true' || steps.cache.outputs.cache-hit != 'true'
-        run: scripts/kernel.sh libkrunfw target/firebrick-runtime
+        env:
+          KERNEL_OS: ${{ matrix.os }}
+        run: scripts/kernel.sh libkrunfw target/firebrick-runtime "$KERNEL_OS"
 
+      # msb on Linux, msb.exe on Windows.
       - name: Download msb
-        run: scripts/kernel.sh runtime target/firebrick-runtime
+        env:
+          KERNEL_OS: ${{ matrix.os }}
+        run: scripts/kernel.sh runtime target/firebrick-runtime "$KERNEL_OS"
 
       # The stamp is hidden, so only msb and libkrunfw end up in the artifact.
       # Its name doesn't start with firebrick-, so the release job doesn't

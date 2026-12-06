@@ -1557,7 +1557,7 @@ async fn process_output(sb: &Sandbox, command: &str) -> Vec<u8> {
 }
 
 /// Whether the shell command succeeds in the sandbox.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn succeeds(sb: &Sandbox, command: &str) -> bool {
     sb.exec("sh", ["-c", command])
         .await
@@ -1568,7 +1568,7 @@ async fn succeeds(sb: &Sandbox, command: &str) -> bool {
 
 /// Shell commands that succeed only when the guest kernel has the option, for the options kind
 /// with Cilium and kube-proxy need (ADR 0070).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const KERNEL_CHECKS: [(&str, &str); 4] = [
     // The kernel opens a NETLINK_XFRM (6) socket of its own when it has CONFIG_XFRM_USER.
     (
@@ -1586,9 +1586,9 @@ const KERNEL_CHECKS: [(&str, &str); 4] = [
     ),
 ];
 
-// Only the Linux builds embed Firebrick's guest kernel so far; macOS and Windows keep
-// microsandbox's until their builds are tested (ADR 0070).
-#[cfg(target_os = "linux")]
+// Only the Linux and Windows builds embed Firebrick's guest kernel so far; macOS keeps
+// microsandbox's until its build is tested (ADR 0070).
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[tokio::test]
 async fn guest_kernel_has_the_options_kind_and_cilium_need() {
     let name: &str = &sandbox_name("guest-kernel");

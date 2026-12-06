@@ -27,10 +27,10 @@ safe inside a microVM-based sandbox.
 - `cargo build` - compiles all crates into the required executables.
 - `cargo test --workspace` - runs the unit tests.
 - `cargo test -p firebrick-daemon --features vm-tests` - runs the integration
-  tests that boot real microsandbox VMs. On Linux, run them with `mise run
-  integration-tests` instead: the test of the guest kernel needs `fbkd` built
-  with Firebrick's kernel (`mise run kernel`, then `MSB_EMBED_ARTIFACTS_DIR`
-  pointing at `target/firebrick-runtime`; ADR 0070).
+  tests that boot real microsandbox VMs. On Linux and Windows, run them with
+  `mise run integration-tests` instead: the test of the guest kernel needs
+  `fbkd` built with Firebrick's kernel (`mise run kernel`, then
+  `MSB_EMBED_ARTIFACTS_DIR` pointing at `target/firebrick-runtime`; ADR 0070).
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings` - runs
   the linter, including the `vm-tests` integration tests.
 - `cargo fmt --all` - formats the code; `cargo fmt --all --check` verifies it.
@@ -68,7 +68,7 @@ that registry as `localhost:5500/firebrick-base:dev`. Don't confuse
 `install-dev` with `mise install`, which installs the toolchain. `mise run
 kernel` builds microsandbox's runtime with the guest kernel options in
 `kernel/firebrick.config` into `target/firebrick-runtime`, in a Docker
-container, and skips the kernel when it is current; on Linux,
+container, and skips the kernel when it is current; on Linux and Windows,
 `integration-tests` and `install-dev` run it and embed that runtime in `fbkd`
 through `MSB_EMBED_ARTIFACTS_DIR`. A plain `cargo build` embeds microsandbox's
 own kernel.
@@ -154,8 +154,8 @@ A change is done when:
    pass.
 2. When `website/` changed, its `format:check`, `lint`, `check`, `test`, `build`
    and `test:e2e` scripts pass.
-3. `cargo test -p firebrick-daemon --features vm-tests` (on Linux `mise run
-   integration-tests`) passes when a crate other than `crates/cli`,
+3. `cargo test -p firebrick-daemon --features vm-tests` (on Linux and Windows
+   `mise run integration-tests`) passes when a crate other than `crates/cli`,
    `crates/proto`, a `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`,
    `kernel/firebrick.config` or `scripts/kernel.sh` changed.
 4. The [Architecture Docs](docs/architecture/01-introduction-and-goals.md)
@@ -217,10 +217,10 @@ These checks enforce the rules above, so don't try to bypass them:
   two worktrees, can share the home: each run names its sandboxes
   `fbk-it-<pid>-<test>` and first removes the leftovers of killed runs. The
   tests replace a runtime that differs from the one they embed, so `mise run
-  integration-tests` uses `/tmp/firebrick-msb-kernel` on Linux, where it embeds
-  Firebrick's guest kernel, and a plain `cargo test` keeps the stock one. Don't
-  point the tests at `~/.microsandbox`; if the isolated home is broken, remove
-  `/tmp/firebrick-msb` and run the tests again.
+  integration-tests` uses `/tmp/firebrick-msb-kernel` on Linux and Windows,
+  where it embeds Firebrick's guest kernel, and a plain `cargo test` keeps the
+  stock one. Don't point the tests at `~/.microsandbox`; if the isolated home is
+  broken, remove `/tmp/firebrick-msb` and run the tests again.
 - Claude Code hooks in `.claude/settings.json` run `cargo fmt` on Rust files
   (`.claude/hooks/format-rust.sh`), `dprint fmt` on Markdown files
   (`.claude/hooks/format-markdown.sh`) and Prettier on the other website files

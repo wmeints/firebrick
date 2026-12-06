@@ -165,14 +165,15 @@ and trust boundaries these risks belong to.
   tells users to review the workspace, including `.git/`, before they use it on
   the host
   ([ADR 0017](decisions/0017-trust-the-workspaces-mise-config-inside-the-sandbox.md)).
-- **Firebrick maintains a guest kernel:** the Linux releases embed a `libkrunfw`
-  built from microsandbox's pinned commit with the options in
+- **Firebrick maintains a guest kernel:** the Linux and Windows releases embed a
+  `libkrunfw` built from microsandbox's pinned commit with the options in
   `kernel/firebrick.config`. The kernel has more attack surface than
   microsandbox's (BPF JIT, XFRM, traffic control), reachable only from inside
   the guest. A microsandbox upgrade rebuilds it in CI, which fails when the new
-  config drops an option. macOS and Windows still run microsandbox's kernel, so
-  kind with Cilium doesn't work there, and the aarch64 Linux kernel is never
-  booted in CI
+  config drops an option. macOS still runs microsandbox's kernel, so kind with
+  Cilium doesn't work there. The aarch64 Linux kernel is never booted in CI, and
+  the Windows kernel only by hand, because the Windows runners have no WHP; its
+  `libkrunfw.dll` is linked with MinGW instead of MSVC, unlike microsandbox's
   ([ADR 0070](decisions/0070-build-the-guest-kernel-from-a-config-fragment.md)).
 - **Ageing Linux build runners:** Linux releases build on the `ubuntu-22.04`
   runners to support glibc 2.35. GitHub retires runner images before their

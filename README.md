@@ -43,8 +43,10 @@ the integration tests with `mise run integration-tests`. Cargo's job object
 keeps microsandbox from starting VMs, so the plain `cargo test` command can't
 run them there
 ([ADR 0050](docs/architecture/decisions/0050-talk-over-named-pipes-on-windows.md)).
-The repository checks out with LF line endings, which the format checks expect,
-also with Git for Windows' `core.autocrlf=true`.
+The task first builds Firebrick's guest kernel in a Docker container, as on
+Linux, so it needs Docker Desktop with Linux containers. The repository checks
+out with LF line endings, which the format checks expect, also with Git for
+Windows' `core.autocrlf=true`.
 
 Install the toolchain (Rust, Node, pnpm, `buf`, `protoc`, `dprint`,
 `actionlint`, `cargo-audit`, `lefthook`, the GitHub CLI and Claude Code) with

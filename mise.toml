@@ -28,7 +28,7 @@ run = "cargo test --workspace"
 [tasks.kernel]
 description = "Build the microsandbox runtime with Firebrick's guest kernel into target/firebrick-runtime"
 # Builds in a container, so the host needs only Docker; skipped when the kernel
-# in target/firebrick-runtime is current (ADR 0070). Linux only.
+# in target/firebrick-runtime is current (ADR 0070). Not on macOS yet.
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -48,11 +48,13 @@ if ! scripts/kernel.sh current "$out"; then
 fi
 scripts/kernel.sh runtime "$out"
 '''
+# On Windows the container cross-compiles libkrunfw.dll and downloads msb.exe.
+run_windows = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/kernel.ps1"
 
 [tasks.integration-tests]
 description = "Run the integration tests that boot real microsandbox VMs"
-# On Linux the tests run against Firebrick's guest kernel, which the kernel
-# vm-test checks for. They get a microsandbox home of their own: fbkd replaces
+# On Linux and Windows the tests run against Firebrick's guest kernel, which
+# the kernel vm-test checks for. They get a microsandbox home of their own: fbkd replaces
 # a runtime that differs from its own, so a concurrent run with microsandbox's
 # kernel in the shared home would swap the kernel under these tests.
 run = '''
@@ -66,7 +68,7 @@ fi
 cargo test -p firebrick-daemon --features vm-tests
 '''
 # Cargo's job object keeps microsandbox from starting VMs on Windows, so the
-# script runs the test binaries itself (ADR 0050).
+# script runs the test binaries itself (ADR 0050); it also builds the kernel.
 run_windows = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vm-tests.ps1"
 
 [tasks.registry]
@@ -98,7 +100,7 @@ depends = ["registry"]
 # Names the commit in the version of fbk and fbkd, such as 0.16.0-5683786c or
 # 0.16.0-5683786c-dirty; `--exclude` skips the tags, so it's always the hash.
 env = { FIREBRICK_DEV_COMMIT = "{{exec(command='git describe --always --dirty --exclude=*')}}" }
-# On Linux fbkd embeds Firebrick's guest kernel, like a release.
+# On Linux and Windows fbkd embeds Firebrick's guest kernel, like a release.
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -111,9 +113,12 @@ cargo install --locked --path crates/daemon
 docker build -t localhost:5500/firebrick-base:dev .
 docker push localhost:5500/firebrick-base:dev
 '''
+# Each command runs on its own, so cargo gets MSB_EMBED_ARTIFACTS_DIR through
+# --config, relative to the working directory.
 run_windows = [
+  "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/kernel.ps1",
   "cargo install --locked --path crates/cli",
-  "cargo install --locked --path crates/daemon",
+  "cargo install --locked --path crates/daemon --config env.MSB_EMBED_ARTIFACTS_DIR.value='target/firebrick-runtime' --config env.MSB_EMBED_ARTIFACTS_DIR.relative=true",
   "docker build -t localhost:5500/firebrick-base:dev .",
   "docker push localhost:5500/firebrick-base:dev",
 ]

@@ -10,6 +10,15 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
+# The tests run against Firebrick's guest kernel, which the kernel vm-test checks
+# for, in a microsandbox home of their own, as on Linux (ADR 0070): fbkd
+# replaces a runtime that differs from its own, so a concurrent run with
+# microsandbox's kernel in the shared home would swap the kernel under them.
+& "$PSScriptRoot/kernel.ps1"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$env:MSB_EMBED_ARTIFACTS_DIR = Join-Path $root 'target/firebrick-runtime'
+$env:MSB_HOME = '/tmp/firebrick-msb-kernel'
+
 $build = cargo test --manifest-path "$root/Cargo.toml" -p firebrick-daemon `
     --features vm-tests --no-run --message-format=json-render-diagnostics
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -27,8 +36,7 @@ if (-not $tests) {
 }
 
 # The `[env]` of .cargo/config.toml only reaches binaries that cargo runs, so
-# set it here the same way: an MSB_HOME set in the environment takes precedence.
-if (-not $env:MSB_HOME) { $env:MSB_HOME = '/tmp/firebrick-msb' }
+# set it here the same way; MSB_HOME is set above.
 $env:FIREBRICK_EDITOR_CONFIG_ROOT = '/tmp/firebrick-test/config'
 
 # Every test VM gets 4 GiB, which WHP commits when it boots, and a VM that doesn't
