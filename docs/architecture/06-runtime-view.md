@@ -564,9 +564,24 @@ bundle and microsandbox writes it to `host-cas.pem`. Node ignores such a
 certificate in `NODE_EXTRA_CA_CERTS`, and Claude Code warns about it each time
 it starts. As a trust anchor it makes no difference to OpenSSL, which doesn't
 check an anchor's own signature. Only OpenSSL's signature failure (error 7)
-leaves a certificate out, and fbkd logs its subject at `info`. When `openssl` is
-missing or can't run the check, as OpenSSL 1.0.2, which has no `-auth_level`,
-the bundle keeps the certificate.
+leaves a certificate out, and fbkd logs its subject at `info`. When `openssl
+verify` can't check a file, because it rejects an option, as OpenSSL 1.0.2,
+which has no `-auth_level`, can't read the file, or prints neither an `: OK` nor
+a `verification failed` line for one of its certificates, the bundle keeps the
+file's certificates and fbkd logs a warning naming the file, with `openssl`'s
+first error line. When `openssl` is missing, the bundle keeps every certificate
+and fbkd warns that the certificate directory has none of them.
+
+The script writes the bundle with every certificate before it checks any, and
+replaces it with the checked one afterwards, so a sandbox with a network always
+has a complete bundle at `/etc/firebrick/ca-certificates.crt`, even when the
+30-second limit of the script runs out during the check. microsandbox drops the
+output of a script that times out, and fbkd can't tell at which step it was, so
+it warns that the bundle may be missing, be left from an earlier boot or still
+hold the certificates that don't verify, that the certificate directory may lack
+some of the CAs, and that the certificates left out or kept unchecked aren't
+listed. The system bundles the script looks for are an argument from fbkd, not
+an environment variable, so a variable of the sandbox can't change them.
 
 microsandbox points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
 `NODE_EXTRA_CA_CERTS` at the system bundle only with TLS interception, so fbkd

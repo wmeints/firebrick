@@ -34,6 +34,10 @@ name = "host_tools"
 [[test]]
 name = "host_tools_windows"
 
+# Runs the trusted-CAs script on the host with a stub `openssl`; it boots no VMs.
+[[test]]
+name = "trusted_cas_script"
+
 [dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
