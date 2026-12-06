@@ -27,7 +27,7 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  # Builds the guest kernel with kernel/firebrick.config for the Linux and Windows targets (ADR 0070).
+  # Builds the guest kernel with kernel/firebrick.config for every target (ADR 0070).
   kernel:
     name: Kernel
     uses: ./.github/workflows/kernel.yaml
@@ -82,20 +82,17 @@ jobs:
             exit 1
           fi
 
-      # fbkd embeds msb with Firebrick's kernel through MSB_EMBED_ARTIFACTS_DIR. macOS keeps microsandbox's
-      # kernel until its build is tested by hand (#325). Artifacts lose the executable bit.
+      # fbkd embeds msb with Firebrick's kernel through MSB_EMBED_ARTIFACTS_DIR. Artifacts lose the executable bit.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: runner.os != 'macOS'
         with:
           name: msb-runtime-${{ matrix.target }}
           path: ${{ runner.temp }}/firebrick-runtime
 
       # Git Bash on Windows, where msb is msb.exe and needs no executable bit.
       - name: Use the Firebrick kernel
-        if: runner.os != 'macOS'
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
+          if [ "$RUNNER_OS" != Windows ]; then
             chmod +x "$RUNNER_TEMP/firebrick-runtime/msb"
           fi
           echo "MSB_EMBED_ARTIFACTS_DIR=$RUNNER_TEMP/firebrick-runtime" >> "$GITHUB_ENV"

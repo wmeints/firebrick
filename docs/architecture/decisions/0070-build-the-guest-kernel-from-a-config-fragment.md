@@ -35,7 +35,7 @@ another kernel without patching microsandbox.
 ## Decision
 
 Firebrick ships its own build of `libkrunfw`, with the options in a config
-fragment, to every user on Linux and Windows:
+fragment, to every user on Linux, Windows and macOS:
 
 - `kernel/firebrick.config` holds the options, grouped with the reason and the
   upstream pull request. It is the whole fork: there is no fork of the
@@ -59,13 +59,28 @@ fragment, to every user on Linux and Windows:
   is then a 64 KiB-aligned `.krunfw` section, and `krunfw_get_kernel` returns a
   pointer into it. The script downloads `msb-windows-x86_64.exe` and checks it
   the same way.
+- On macOS, ``libkrunfw.5.dylib`` embeds the same aarch64 Linux kernel. The
+  kernel only builds on Linux and the dylib only links on macOS, so the build is
+  split as in microsandbox's release, which builds the kernel bundle
+  (``kernel.c``) with ``make`` on aarch64 Linux and links it on a macOS runner
+  with ``cc -shared -Wl,-headerpad_max_install_names``. `scripts/kernel.sh
+  libkrunfw
+  <dir> darwin` builds the bundle on aarch64 Linux, with the fragment and the
+  check, and `scripts/kernel.sh dylib <dir>` links it on macOS, for macOS 14
+  and later like microsandbox's `msb`. The script downloads
+  `msb-darwin-aarch64` and checks it the same way. Locally, `mise run kernel`
+  builds the bundle in an aarch64 Docker container, with the sources in a
+  Docker volume because macOS's file system is case-insensitive, and links the
+  dylib on the host. Linking a Mach-O dylib on Linux would save the macOS job,
+  but needs a cross linker and an SDK that microsandbox's build doesn't use.
 - The reusable workflow `kernel.yaml` builds the pair for x86_64 and aarch64
-  Linux and x86_64 Windows, all on Linux runners. Runs on `main` cache the
+  Linux, x86_64 Windows and Apple Silicon macOS, all on Linux runners, except
+  for a job on a macOS runner that links the dylib. Runs on `main` cache the
   library on the target, the `libkrunfw` commit and the hash of the fragment and
   the script; pull requests and releases build it themselves, so a pull request
   can't plant a kernel in the cache that a release embeds. `ci.yaml`'s
-  integration tests and `release.yaml`'s Linux and Windows packages build `fbkd`
-  with `MSB_EMBED_ARTIFACTS_DIR` pointing at it.
+  integration tests and `release.yaml`'s packages build `fbkd` with
+  `MSB_EMBED_ARTIFACTS_DIR` pointing at it.
 - `fbkd`'s runtime check compares the runtime in the microsandbox home with the
   embedded one byte for byte, not only by the version of `msb`, and reinstalls
   it on any difference. Upgrading thus replaces a stock `libkrunfw` of the same
@@ -75,14 +90,15 @@ fragment, to every user on Linux and Windows:
   controller, so a microsandbox upgrade that drops the kernel fails CI.
 - There is no opt-in: every user gets the same kernel.
 
-macOS keeps microsandbox's kernel until a build for it has been tested by hand.
 The Windows build was tested by hand: the kernel `vm-test` passes with it on
-Windows 11 with WHP.
+Windows 11 with WHP. The macOS build is tested by hand too, with `mise run
+integration-tests` on an Apple Silicon Mac, because GitHub's macOS runners can't
+boot nested VMs.
 
 ## Consequences
 
 - kind with Cilium, and kind with kube-proxy and several replicas behind a
-  Service, work in a sandbox on Linux and Windows.
+  Service, work in a sandbox on Linux, Windows and macOS.
 - A microsandbox upgrade needs no manual step: it changes the pinned `libkrunfw`
   commit, which misses the cache and rebuilds the kernel in CI. The first build
   of a new combination takes several minutes per architecture.
@@ -92,17 +108,19 @@ Windows 11 with WHP.
 - The guest kernel has more attack surface: BPF JIT, XFRM and traffic control.
   It is reachable only from inside the guest, so the VM boundary doesn't change.
 - `libkrunfw` grows from about 22 MB to 28 MB, and so does `fbkd`.
-- A plain `cargo build` still embeds microsandbox's kernel. Developers on Linux
-  and Windows build the forked one with `mise run kernel`, which needs Docker;
-  `mise run integration-tests` and `mise run install-dev` do it for them. On
-  Windows the whole build runs in the container, with the kernel sources in a
-  Docker volume, because the kernel tree needs a case-sensitive file system.
+- A plain `cargo build` still embeds microsandbox's kernel. Developers build the
+  forked one with `mise run kernel`, which needs Docker; `mise run
+  integration-tests` and `mise run install-dev` do it for them. On Windows the
+  whole build runs in the container, with the kernel sources in a Docker volume,
+  because the kernel tree needs a case-sensitive file system.
 - `fbkd` extracts the embedded runtime into a temporary directory at every start
   to compare it, which takes a fraction of a second.
 - aarch64 Linux is built but not booted in CI; only x86_64 runs the `vm-tests`.
   Windows isn't booted in CI either, because its runners have no WHP (ADR 0050),
   so a change to the kernel needs a run of `mise run integration-tests` on a
-  Windows host.
+  Windows host. The same holds for macOS, whose runners can't boot nested VMs.
+- Every run of `kernel.yaml`, also for a pull request, takes a macOS runner for
+  the link and builds the aarch64 kernel a second time, for the bundle.
 - The Windows DLL is linked with another toolchain than microsandbox's, so a
   change in how `libkrun` loads it on Windows could break it without breaking
   microsandbox's. Linking with MSVC would need a second job on a Windows runner
