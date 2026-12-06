@@ -3102,9 +3102,11 @@ async fn guest_resolves_through_host_dns_servers_under_the_network_policy() {
     daemon.stop().await;
     remove_sandbox(name).await;
 
-    // fbkd wrote the guest's DNS servers when it started the sandbox.
-    assert!(
+    // fbkd wrote the guest's DNS servers when it started the sandbox, except on Windows hosts,
+    // where microsandbox asks the system's DNS client for every query (ADR 0066).
+    assert_eq!(
         at_start.starts_with("# Written by firebrick"),
+        !cfg!(windows),
         "{at_start:?}"
     );
 
