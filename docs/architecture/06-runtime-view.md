@@ -559,8 +559,10 @@ signed with MD2, which OpenSSL 3 can't verify. The guest agent appends it to the
 system bundle and microsandbox writes it to `host-cas.pem`. Node ignores such a
 certificate in `NODE_EXTRA_CA_CERTS`, and Claude Code warns about it each time
 it starts. As a trust anchor it makes no difference to OpenSSL, which doesn't
-check an anchor's own signature. Without `openssl` the bundle keeps every
-certificate.
+check an anchor's own signature. Only OpenSSL's signature failure (error 7)
+leaves a certificate out, and fbkd logs its subject at `info`. When `openssl` is
+missing or can't run the check, as OpenSSL 1.0.2, which has no `-auth_level`,
+the bundle keeps the certificate.
 
 microsandbox points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
 `NODE_EXTRA_CA_CERTS` at the system bundle only with TLS interception, so fbkd

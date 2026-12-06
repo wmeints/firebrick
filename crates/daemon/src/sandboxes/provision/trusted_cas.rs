@@ -36,11 +36,12 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// Both leave out a certificate that names itself as its issuer but whose own key doesn't verify
 /// its signature, such as a legacy root signed with MD2 from the Windows root store, which the
-/// guest agent also appends to the system bundle. Node ignores such a certificate in
-/// `NODE_EXTRA_CA_CERTS` and Claude Code warns about it on every start; as a trust anchor it
-/// makes no difference to OpenSSL. Without `openssl` the check is skipped, so the bundle still
-/// holds every certificate. `openssl rehash` warns about the bundles, which hold more than one
-/// certificate, so its output is only shown on failure.
+/// guest agent also appends to the system bundle, and print its subject on stdout. Node ignores
+/// such a certificate in `NODE_EXTRA_CA_CERTS` and Claude Code warns about it on every start; as
+/// a trust anchor it makes no difference to OpenSSL. Only OpenSSL's signature failure (error 7)
+/// leaves a certificate out: when `openssl` is missing or can't run the check, such as OpenSSL
+/// 1.0.2, which has no `-auth_level`, the certificate stays. `openssl rehash` warns about the
+/// bundles, which hold more than one certificate, so its output is only shown on failure.
 const SCRIPT: &str = r#"set -e
 bundle=$1
 dir=$2
@@ -52,40 +53,47 @@ split() {
     /-----END CERTIFICATE-----/ { close(out); out = "" }
   ' "$1"
 }
-verifiable() {
-  command -v openssl >/dev/null 2>&1 || return 0
+unverifiable() {
+  command -v openssl >/dev/null 2>&1 || return 1
   set -- "$1" $(openssl x509 -in "$1" -noout -subject_hash -issuer_hash 2>/dev/null)
-  [ -n "$2" ] && [ "$2" != "$3" ] && return 0
-  openssl verify -check_ss_sig -no_check_time -auth_level 0 -CAfile "$1" "$1" >/dev/null 2>&1
+  [ -n "$2" ] && [ "$2" = "$3" ] || return 1
+  case $(openssl verify -check_ss_sig -no_check_time -auth_level 0 -CAfile "$1" "$1" 2>&1) in
+    *"error 7 at 0 depth"*) return 0 ;;
+  esac
+  return 1
 }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+mkdir "$work/system" "$work/extra"
 for system in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
   /etc/ssl/ca-bundle.pem; do
-  [ -f "$system" ] && { mkdir "$work/system"; split "$system" "$work/system/"; break; }
+  [ -f "$system" ] && { split "$system" "$work/system/"; break; }
 done
 for file in "$@"; do
-  [ -f "$file" ] || continue
-  name=$(basename "$file" .pem)
-  mkdir "$work/$name"
-  split "$file" "$work/$name/firebrick-$name-"
+  [ -f "$file" ] && split "$file" "$work/extra/firebrick-$(basename "$file" .pem)-"
 done
 mkdir -p "${bundle%/*}"
 : > "$bundle.tmp"
-for cert in "$work"/*/*.pem; do
+for cert in "$work"/system/*.pem "$work"/extra/*.pem; do
   [ -f "$cert" ] || continue
-  if verifiable "$cert"; then cat "$cert" >> "$bundle.tmp"; else rm -f "$cert"; fi
+  if unverifiable "$cert"; then
+    openssl x509 -in "$cert" -noout -subject
+    rm -f "$cert"
+  else
+    cat "$cert" >> "$bundle.tmp"
+  fi
 done
 chmod 644 "$bundle.tmp"
 mv -f "$bundle.tmp" "$bundle"
-command -v openssl >/dev/null 2>&1 || { echo "openssl is not installed" >&2; exit 1; }
+command -v openssl >/dev/null 2>&1 || {
+  echo "openssl is not installed, so $bundle holds every certificate unchecked and $dir has none of them" >&2
+  exit 1
+}
 [ -d "$dir" ] || { echo "$dir doesn't exist" >&2; exit 1; }
 rm -f "$dir"/firebrick-*.pem
-for file in "$@"; do
-  name=$(basename "$file" .pem)
-  for cert in "$work/$name"/*.pem; do
-    [ -f "$cert" ] && cp "$cert" "$dir/"
-  done
+for cert in "$work"/extra/*.pem; do
+  [ -f "$cert" ] || continue
+  cp "$cert" "$dir/"
 done
 out=$(openssl rehash "$dir" 2>&1) || { echo "$out" >&2; exit 1; }
 "#;
@@ -137,7 +145,7 @@ pub async fn apply(sb: &Sandbox) {
     }
 }
 
-/// Runs the [`SCRIPT`] as root.
+/// Runs the [`SCRIPT`] as root and logs the certificates it left out.
 async fn link(sb: &Sandbox) -> Result<(), LinkError> {
     let output = sb
         .exec_with("sh", |exec| {
@@ -155,6 +163,14 @@ async fn link(sb: &Sandbox) -> Result<(), LinkError> {
             .timeout(SCRIPT_TIMEOUT)
         })
         .await?;
+
+    for subject in String::from_utf8_lossy(output.stdout_bytes()).lines() {
+        tracing::info!(
+            "left the certificate with {subject} out of {BUNDLE_PATH} and {CERT_DIR} in sandbox \
+             {}: it names itself as its issuer, but its own key doesn't verify its signature",
+            sb.name()
+        );
+    }
 
     Ok(check_exit(&output)?)
 }
