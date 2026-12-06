@@ -77,14 +77,17 @@ jobs:
             target/firebrick-runtime/.kernel-stamp
           key: libkrunfw-${{ matrix.target }}-${{ steps.pin.outputs.libkrunfw }}-${{ steps.pin.outputs.fragment }}
 
-      # pahole (dwarves) generates the BTF that Cilium's datapath needs; MinGW
-      # links Windows' libkrunfw.dll.
+      # pahole (dwarves) generates the BTF that Cilium's datapath needs.
       - name: Install the kernel build dependencies
         if: env.CACHE_TRUSTED != 'true' || steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y make gcc bc bison flex libelf-dev python3-pyelftools dwarves curl patch cpio xz-utils \
-            gcc-mingw-w64-x86-64
+          sudo apt-get install -y make gcc bc bison flex libelf-dev python3-pyelftools dwarves curl patch cpio xz-utils
+
+      # MinGW links Windows' libkrunfw.dll.
+      - name: Install MinGW
+        if: matrix.os == 'windows' && (env.CACHE_TRUSTED != 'true' || steps.cache.outputs.cache-hit != 'true')
+        run: sudo apt-get install -y gcc-mingw-w64-x86-64
 
       # Fails when `make olddefconfig` drops an option of the fragment.
       - name: Build libkrunfw
