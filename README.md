@@ -35,7 +35,9 @@ Development needs Linux with KVM, macOS on Apple Silicon, or Windows 11 x64 with
 the Windows Hypervisor Platform, like Firebrick itself; the integration tests
 boot real VMs. See
 [Installation](https://firebrick-sandbox.dev/docs/installation/) for the
-details.
+details. `mise run integration-tests` and `mise run install-dev` build
+Firebrick's guest kernel in a Docker container first, so they need Docker; on
+macOS, the dylib is then linked with the Xcode Command Line Tools.
 
 On Windows, also install the Visual Studio Build Tools with the C++ workload
 (`Microsoft.VisualStudio.Workload.VCTools`), which Rust needs to link, and run
@@ -43,10 +45,9 @@ the integration tests with `mise run integration-tests`. Cargo's job object
 keeps microsandbox from starting VMs, so the plain `cargo test` command can't
 run them there
 ([ADR 0050](docs/architecture/decisions/0050-talk-over-named-pipes-on-windows.md)).
-The task first builds Firebrick's guest kernel in a Docker container, as on
-Linux, so it needs Docker Desktop with Linux containers. The repository checks
-out with LF line endings, which the format checks expect, also with Git for
-Windows' `core.autocrlf=true`.
+Docker has to be Docker Desktop with Linux containers. The repository checks out
+with LF line endings, which the format checks expect, also with Git for Windows'
+`core.autocrlf=true`.
 
 Install the toolchain (Rust, Node, pnpm, `buf`, `protoc`, `dprint`,
 `actionlint`, `cargo-audit`, `lefthook`, the GitHub CLI and Claude Code) with

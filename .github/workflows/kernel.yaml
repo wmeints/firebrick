@@ -2,9 +2,9 @@ name: Kernel
 
 # Builds microsandbox's guest kernel (libkrunfw) with the options in
 # kernel/firebrick.config, and pairs it with the msb of the locked microsandbox
-# version, for the Linux targets and x86_64 Windows (ADR 0070). ci.yaml and
-# release.yaml call this workflow and embed the pair in fbkd through
-# MSB_EMBED_ARTIFACTS_DIR.
+# version, for the Linux targets, x86_64 Windows and Apple Silicon macOS (ADR
+# 0070). ci.yaml and release.yaml call this workflow and embed the pair in fbkd
+# through MSB_EMBED_ARTIFACTS_DIR.
 on:
   workflow_call:
     inputs:
@@ -43,6 +43,11 @@ jobs:
           - target: x86_64-pc-windows-msvc
             runner: ubuntu-24.04
             os: windows
+          # The kernel bundle (kernel.c) of macOS's libkrunfw is the aarch64
+          # Linux one; the darwin job links it into the dylib on macOS.
+          - target: aarch64-apple-darwin
+            runner: ubuntu-24.04-arm
+            os: darwin
     steps:
       # The cached build checks out main's own commit, never a requested ref.
       - name: Check out main
@@ -74,6 +79,7 @@ jobs:
           path: |
             target/firebrick-runtime/libkrunfw.so.*
             target/firebrick-runtime/libkrunfw.dll
+            target/firebrick-runtime/libkrunfw.*.dylib.c
             target/firebrick-runtime/.kernel-stamp
           key: libkrunfw-${{ matrix.target }}-${{ steps.pin.outputs.libkrunfw }}-${{ steps.pin.outputs.fragment }}
 
@@ -96,8 +102,9 @@ jobs:
           KERNEL_OS: ${{ matrix.os }}
         run: scripts/kernel.sh libkrunfw target/firebrick-runtime "$KERNEL_OS"
 
-      # msb on Linux, msb.exe on Windows.
+      # msb on Linux, msb.exe on Windows; the darwin job downloads macOS's.
       - name: Download msb
+        if: matrix.os != 'darwin'
         env:
           KERNEL_OS: ${{ matrix.os }}
         run: scripts/kernel.sh runtime target/firebrick-runtime "$KERNEL_OS"
@@ -106,8 +113,49 @@ jobs:
       # Its name doesn't start with firebrick-, so the release job doesn't
       # publish it with the packages.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.os != 'darwin'
         with:
           name: msb-runtime-${{ matrix.target }}
+          path: target/firebrick-runtime
+          include-hidden-files: false
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.os == 'darwin'
+        with:
+          name: kernel-bundle-${{ matrix.target }}
+          path: target/firebrick-runtime/libkrunfw.*.dylib.c
+          if-no-files-found: error
+          retention-days: 1
+
+  # Links macOS's libkrunfw dylib from the kernel bundle that the build job made
+  # on aarch64 Linux, like microsandbox's release does, since the kernel only
+  # builds on Linux and the dylib only links on macOS.
+  darwin:
+    name: Kernel aarch64-apple-darwin (link)
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kernel-bundle-aarch64-apple-darwin
+          path: target/firebrick-runtime
+
+      - name: Link libkrunfw
+        run: scripts/kernel.sh dylib target/firebrick-runtime
+
+      - name: Download msb
+        run: scripts/kernel.sh runtime target/firebrick-runtime darwin
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msb-runtime-aarch64-apple-darwin
           path: target/firebrick-runtime
           include-hidden-files: false
           if-no-files-found: error

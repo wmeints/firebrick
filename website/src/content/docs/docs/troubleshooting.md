@@ -154,28 +154,27 @@ python3 -c 'import socket; socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 6).
 It prints nothing when the socket works, and fails with `OSError: [Errno 93]
 Protocol not supported` when it doesn't.
 
-The Linux and Windows release archives and the Homebrew formula ship their own
-sandbox kernel with the options that Kind needs with Cilium or with kube-proxy,
-so the socket works, also with the Linux release in WSL 2. `fbkd` installs that
-kernel when it starts, and `fbk` restarts a daemon of an older version for you.
-A running sandbox keeps the kernel it booted with, so if the check fails after
-an upgrade, restart the sandbox:
+The release archives and the Homebrew formula ship their own sandbox kernel with
+the options that Kind needs with Cilium or with kube-proxy, so the socket works,
+also with the Linux release in WSL 2. `fbkd` installs that kernel when it
+starts, and `fbk` restarts a daemon of an older version for you. A running
+sandbox keeps the kernel it booted with, so if the check fails after an upgrade,
+restart the sandbox:
 
 ```sh
 fbk stop
 fbk start
 ```
 
-On macOS, and with binaries you built with `cargo install`, the sandbox runs
-microsandbox's kernel, which is built without `CONFIG_XFRM_USER` and can't load
-modules. There, run Kind with its default network plugin, `kindnet`, instead of
-Cilium: remove `disableDefaultCNI: true` from the `networking` section of your
-Kind config, or create the cluster without a config:
+With binaries you built with `cargo install`, the sandbox runs microsandbox's
+kernel, which is built without `CONFIG_XFRM_USER` and can't load modules. There,
+run Kind with its default network plugin, `kindnet`, instead of Cilium: remove
+`disableDefaultCNI: true` from the `networking` section of your Kind config, or
+create the cluster without a config:
 
 ```sh
 kind create cluster
 ```
 
-Follow [issue #325](https://github.com/wmeints/firebrick/issues/325) for macOS
-support. A build from source gets the kernel with `mise run install-dev`; see
+A build from source gets the kernel with `mise run install-dev`; see
 [Building from source](/docs/installation/#building-from-source).

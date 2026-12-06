@@ -128,13 +128,11 @@ startup it extracts that runtime when none is installed, and replaces an
 installed runtime that differs from it. See
 [ADR 0002](decisions/0002-embed-the-microsandbox-runtime-in-anvild.md).
 
-The guest kernel is part of `libkrunfw`. The Linux and Windows releases embed
-Firebrick's own build of it: microsandbox's kernel with the options in
-`kernel/firebrick.config` that kind with Cilium or kube-proxy needs, such as
-`CONFIG_XFRM_USER`, the iptables `statistic` match, `CONFIG_CGROUP_NET_CLASSID`
-and BTF. The kernel has no module support, so a sandbox only has what is built
-in. The macOS release keeps microsandbox's kernel, which lacks these options,
-until a build for it has been tested by hand. See
+The guest kernel is part of `libkrunfw`. Every release embeds Firebrick's own
+build of it: microsandbox's kernel with the options in `kernel/firebrick.config`
+that kind with Cilium or kube-proxy needs, such as `CONFIG_XFRM_USER`, the
+iptables `statistic` match, `CONFIG_CGROUP_NET_CLASSID` and BTF. The kernel has
+no module support, so a sandbox only has what is built in. See
 [ADR 0070](decisions/0070-build-the-guest-kernel-from-a-config-fragment.md).
 
 `scripts/kernel.sh` builds the runtime with that kernel:
@@ -142,17 +140,24 @@ until a build for it has been tested by hand. See
 - `pin` prints the `microsandbox` version in `Cargo.lock`, the `libkrunfw`
   commit that microsandbox's release tag pins in `vendor/libkrunfw`, and the
   hash of the fragment and the script.
-- `libkrunfw <dir> [linux|windows]` fetches `libkrunfw` at that commit, lets its
-  Makefile prepare the kernel sources, merges the fragment with the kernel's
-  `scripts/kconfig/merge_config.sh`, runs `make olddefconfig`, fails when an
-  option of the fragment was dropped, and builds the library into `<dir>`. It
-  runs only on Linux: for `windows` it builds the x86_64 kernel with
-  `libkrunfw`'s Windows config and links `libkrunfw.dll` with MinGW.
-- `runtime <dir> [linux|windows]` downloads `msb-linux-<arch>` or
-  `msb-windows-<arch>.exe` of the locked microsandbox release into `<dir>`, as
-  `msb` or `msb.exe`, and checks it against the release's `checksums.sha256`.
-- `current <dir> [linux|windows]` tells whether `<dir>` holds a library for the
-  OS of the pinned commit and the current fragment.
+- `libkrunfw <dir> [linux|windows|darwin]` fetches `libkrunfw` at that commit,
+  lets its Makefile prepare the kernel sources, merges the fragment with the
+  kernel's `scripts/kconfig/merge_config.sh`, runs `make olddefconfig`, fails
+  when an option of the fragment was dropped, and builds the library into
+  `<dir>`. It runs only on Linux: for `windows` it builds the x86_64 kernel with
+  `libkrunfw`'s Windows config and links `libkrunfw.dll` with MinGW. For
+  `darwin` it runs on aarch64 and stops at the kernel bundle, the C source
+  `kernel.c` that embeds the kernel, which it copies into `<dir>` as
+  `libkrunfw.<ABI>.dylib.c`.
+- `dylib <dir>` links that bundle into `libkrunfw.<ABI>.dylib` with the macOS
+  compiler, as microsandbox's release does, and removes the bundle. It runs only
+  on macOS.
+- `runtime <dir> [linux|windows|darwin]` downloads `msb-linux-<arch>`,
+  `msb-windows-<arch>.exe` or `msb-darwin-aarch64` of the locked microsandbox
+  release into `<dir>`, as `msb` or `msb.exe`, and checks it against the
+  release's `checksums.sha256`.
+- `current <dir> [linux|windows|darwin]` tells whether `<dir>` holds a library
+  for the OS of the pinned commit and the current fragment.
 
 The OS defaults to the host's.
 
@@ -164,14 +169,15 @@ the kernel when it is current. On Windows, `scripts/kernel.ps1` runs
 `scripts/kernel-windows.sh` in that container, which keeps the kernel sources in
 a Docker volume per checkout, `firebrick-kernel-<hash>`, because the kernel tree
 needs a case-sensitive file system; it stays until `docker volume rm` removes
-it. On Linux and Windows, `mise run integration-tests` and `mise run
-install-dev` run it and set `MSB_EMBED_ARTIFACTS_DIR`. `install-dev` also sets
-`FIREBRICK_DEV_COMMIT` to the commit, so the installed binaries report a version
-such as `0.16.0-5683786c-dirty` instead of a release's. The integration tests
-then use the microsandbox home `/tmp/firebrick-msb-kernel`: `fbkd` replaces a
-runtime that differs from its own, so a concurrent `cargo test` with
-microsandbox's kernel in `/tmp/firebrick-msb` would otherwise swap the kernel
-under them.
+it. On macOS the container builds the kernel bundle in such a volume too, since
+macOS's file system is case-insensitive, and the host links the dylib. `mise run
+integration-tests` and `mise run install-dev` run it and set
+`MSB_EMBED_ARTIFACTS_DIR`. `install-dev` also sets `FIREBRICK_DEV_COMMIT` to the
+commit, so the installed binaries report a version such as
+`0.16.0-5683786c-dirty` instead of a release's. The integration tests then use
+the microsandbox home `/tmp/firebrick-msb-kernel`: `fbkd` replaces a runtime
+that differs from its own, so a concurrent `cargo test` with microsandbox's
+kernel in `/tmp/firebrick-msb` would otherwise swap the kernel under them.
 
 - The runtime, microsandbox's database (`db/msb.db`), its `config.json`, the
   images and the sandboxes live in firebrick's own microsandbox home,
