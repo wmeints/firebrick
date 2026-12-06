@@ -6,6 +6,48 @@ request, and the release workflow copies the section into the GitHub release,
 above the generated list of pull requests. Each section starts with a `##
 vX.Y.Z - YYYY-MM-DD` heading.
 
+## v0.17.0 - 2026-12-06
+
+This release ships a guest kernel that can run kind with Cilium on every host,
+and makes sandboxes trust your host's root certificates, so they work behind a
+corporate TLS-inspecting proxy.
+
+### Features
+
+- Sandboxes now boot Firebrick's own build of microsandbox's guest kernel on
+  Linux, macOS and Windows, with XFRM netlink, BTF, `net_cls` and the iptables
+  `statistic` match. kind clusters with Cilium, and kube-proxy with several
+  replicas behind a Service, now work in a sandbox. `fbkd` replaces an installed
+  runtime that differs from the one it embeds when it starts. (#327, #335, #338)
+- Every sandbox with a network now trusts your host's root certificates, from
+  the Keychain on macOS, the Windows certificate store or the Linux system
+  bundle. Behind a TLS-inspecting proxy such as Zscaler, Netskope or Cloudflare
+  Warp, HTTPS in the sandbox works with or without `network.enforce`. curl,
+  Python, Node, Java and Docker containers use Firebrick's bundle
+  `/etc/firebrick/ca-certificates.crt` through `SSL_CERT_FILE`,
+  `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS` and
+  `JAVA_TOOL_OPTIONS`, so every JVM now prints `Picked up JAVA_TOOL_OPTIONS`. An
+  existing sandbox gets the host's roots when it's recreated, for example with
+  `fbk upgrade` or `fbk rm --force && fbk start`. (#323)
+- kind nodes, the images their containerd pulls and the pods they run now trust
+  the sandbox's certificate authorities, and Go programs in containers trust
+  them without the certificate variables. (#326)
+
+### Fixes
+
+- `mise install` and other HTTPS requests in a sandbox with TLS interception no
+  longer fail with `peer closed connection without sending TLS close_notify`
+  when `fbkd` was started from a shell that sets `SSL_CERT_FILE` or
+  `SSL_CERT_DIR`. `fbkd` now ignores both variables, so install a corporate
+  certificate authority in the system trust store instead. (#322)
+- Claude Code in a sandbox on a Windows host no longer warns on every start
+  about a certificate in `NODE_EXTRA_CA_CERTS`: roots whose self-signature can't
+  be verified, such as VeriSign's MD2-signed root, are left out of the bundle.
+  (#336)
+- `/etc/firebrick/ca-certificates.crt` now exists even when checking the
+  certificates times out, and the daemon log names any certificate it couldn't
+  check. (#340)
+
 ## v0.16.0 - 2026-11-24
 
 This release lets Docker containers in a sandbox trust the TLS interception CA,
