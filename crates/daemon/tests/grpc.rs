@@ -3102,9 +3102,11 @@ async fn guest_resolves_through_host_dns_servers_under_the_network_policy() {
     daemon.stop().await;
     remove_sandbox(name).await;
 
-    // fbkd wrote the guest's DNS servers when it started the sandbox.
-    assert!(
+    // fbkd wrote the guest's DNS servers when it started the sandbox, except on Windows hosts,
+    // where microsandbox asks the system's DNS client for every query (ADR 0066).
+    assert_eq!(
         at_start.starts_with("# Written by firebrick"),
+        !cfg!(windows),
         "{at_start:?}"
     );
 
@@ -3262,16 +3264,20 @@ async fn the_certificate_directory_trusts_the_tls_interception_ca() {
     }
 }
 
-/// Splits the host's roots that microsandbox ships into the guest into one file each and prints
-/// `untrusted` for each one that has no hash link in the certificate directory, then the
-/// number of roots and of the files fbkd split them into, the variables that point at the
-/// bundle and the mode of the Java trust store.
+/// Splits the host's roots that microsandbox ships into the guest into one file each, leaving out
+/// the ones signed with MD2 or MD4, which OpenSSL 3 can't verify and fbkd drops, such as a root
+/// in the Windows root store, and prints `untrusted` for each one that has no hash link in the
+/// certificate directory, then the number of roots and of the files fbkd split them into, the
+/// variables that point at the bundle and the mode of the Java trust store.
 const HOST_CAS_SCRIPT: &str = r#"dir=$(mktemp -d)
 awk -v prefix="$dir/ca-" '
   /-----BEGIN CERTIFICATE-----/ { n++; out = prefix n ".pem" }
   out { print > out }
   /-----END CERTIFICATE-----/ { close(out); out = "" }
 ' /.msb/tls/host-cas.pem
+for ca in "$dir"/ca-*.pem; do
+  openssl x509 -in "$ca" -noout -text | grep -q 'Signature Algorithm: md[24]With' && rm "$ca"
+done
 for ca in "$dir"/ca-*.pem; do
   found=
   for link in /etc/ssl/certs/"$(openssl x509 -hash -noout -in "$ca")".*; do
@@ -3331,6 +3337,126 @@ async fn a_sandbox_without_tls_interception_trusts_the_host_cas() {
         );
     }
     assert_eq!(lines.last(), Some(&"644"), "{output}");
+}
+
+/// VeriSign's legacy Class 3 root, which the Windows root store still holds. It names itself as
+/// its issuer, but it's signed with MD2, which OpenSSL 3 and Node can't verify, so Node ignores
+/// it in `NODE_EXTRA_CA_CERTS` and Claude Code warns about it.
+const MD2_ROOT: &str = "-----BEGIN CERTIFICATE-----
+MIICPDCCAaUCEHC65B0Q2Sk0tjjKewPMur8wDQYJKoZIhvcNAQECBQAwXzELMAkG
+A1UEBhMCVVMxFzAVBgNVBAoTDlZlcmlTaWduLCBJbmMuMTcwNQYDVQQLEy5DbGFz
+cyAzIFB1YmxpYyBQcmltYXJ5IENlcnRpZmljYXRpb24gQXV0aG9yaXR5MB4XDTk2
+MDEyOTAwMDAwMFoXDTI4MDgwMTIzNTk1OVowXzELMAkGA1UEBhMCVVMxFzAVBgNV
+BAoTDlZlcmlTaWduLCBJbmMuMTcwNQYDVQQLEy5DbGFzcyAzIFB1YmxpYyBQcmlt
+YXJ5IENlcnRpZmljYXRpb24gQXV0aG9yaXR5MIGfMA0GCSqGSIb3DQEBAQUAA4GN
+ADCBiQKBgQDJXFme8huKARS0EN8EQNvjV69qRUCPhAwL0TPZ2RHP7gJYHyX3KqhE
+BarsAx94f56TuZoAqiN91qyFomNFx3InzPRMxnVx0jnvT0Lwdd8KkMaOIG+YD/is
+I19wKTakyYbnsZogy1Olhec9vn2a/iRFM9x2Fe0PonFkTGUugWhFpwIDAQABMA0G
+CSqGSIb3DQEBAgUAA4GBALtMEivPLCYATxQT3ab7/AoRhIzzKBxnki98tsX63/Do
+lbwdj2wsqFHMc9ikwFPwTtYmwHYBV4GSXiHx0bH/59AhWM1pF+NEHJwZRDmJXNyc
+AA9WjQKZ7aKQRUzkuxCkPfAyAw7xzvjoyVGM5mKf5p/AfbdynMk2OmufTqj/ZA1k
+-----END CERTIFICATE-----
+";
+
+/// Prints a line `<label> <certificates> <copies of the root>` for the system bundle, the host's
+/// roots, the interception CA, Firebrick's bundle and Firebrick's files in the certificate
+/// directory, where `$1` is the first base64 line of the root, which holds its serial number. A
+/// file that doesn't exist counts as empty.
+const CERT_COUNTS_SCRIPT: &str = r#"key=$1
+count() {
+  echo "$(cat "$@" 2>/dev/null | grep -c 'BEGIN CERTIFICATE') $(cat "$@" 2>/dev/null | grep -c -e "$key")"
+}
+echo "system $(count /etc/ssl/certs/ca-certificates.crt)"
+echo "host-cas $(count /.msb/tls/host-cas.pem)"
+echo "ca $(count /.msb/tls/ca.pem)"
+echo "bundle $(count /etc/firebrick/ca-certificates.crt)"
+echo "dir $(count /etc/ssl/certs/firebrick-*.pem)"
+sleep 1
+"#;
+
+/// The certificates in each file that [`CERT_COUNTS_SCRIPT`] counts, and how many of them are
+/// [`MD2_ROOT`].
+#[derive(Debug)]
+struct CertCounts(BTreeMap<String, (usize, usize)>);
+
+impl CertCounts {
+    /// Returns the counts of the file with the label, or panics with the script's output.
+    fn of(&self, label: &str) -> (usize, usize) {
+        *self
+            .0
+            .get(label)
+            .unwrap_or_else(|| panic!("no {label} in {self:?}"))
+    }
+
+    /// Returns the certificates and the copies of the root in the files that fbkd builds
+    /// Firebrick's bundle from.
+    fn sources(&self) -> (usize, usize) {
+        ["system", "host-cas", "ca"]
+            .map(|label| self.of(label))
+            .into_iter()
+            .fold((0, 0), |(all, md2), (a, m)| (all + a, md2 + m))
+    }
+}
+
+/// Counts the certificates in the sandbox's bundles, see [`CERT_COUNTS_SCRIPT`].
+async fn cert_counts(
+    client: &mut SandboxManagementServiceClient<Channel>,
+    name: &str,
+) -> CertCounts {
+    let key = MD2_ROOT.lines().nth(1).unwrap();
+    let script = &["-c", CERT_COUNTS_SCRIPT, "cert-counts", key];
+    let (output, _) = run_command(client, name, "sh", script).await;
+    let counts = lines_of(&output)
+        .into_iter()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let label = words.next()?.to_string();
+            let all = words.next()?.parse().ok()?;
+            let md2 = words.next()?.parse().ok()?;
+            Some((label, (all, md2)))
+        })
+        .collect();
+
+    CertCounts(counts)
+}
+
+#[tokio::test]
+async fn the_bundle_leaves_out_a_root_whose_self_signature_doesnt_verify() {
+    let name: &str = &sandbox_name("network-md2-root");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("network-md2-root").await;
+    let mut client = daemon.client().await;
+    let request = StartSandboxRequest {
+        image: CURL_IMAGE.to_string(),
+        network: Some(allow_policy(false, &[])),
+        ..start_request(name)
+    };
+    start_and_wait(&mut client, request.clone()).await;
+    // The guest agent appends the host's roots to the system bundle the same way.
+    let append = "printf '%s' \"$1\" >> /etc/ssl/certs/ca-certificates.crt";
+    run_command(&mut client, name, "sh", &["-c", append, "append", MD2_ROOT]).await;
+    stop_sandbox(&mut client, name).await;
+    start_and_wait(&mut client, request).await;
+    let counts = cert_counts(&mut client, name).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    // The root is still in the system bundle, so fbkd read it there, but left out every copy
+    // and kept every other certificate.
+    let (all, md2) = counts.sources();
+    assert!(counts.of("system").1 >= 1, "{counts:?}");
+    assert_eq!(counts.of("bundle"), (all - md2, 0), "{counts:?}");
+    // The directory gets the host's roots and the interception CA, without the root. On a host
+    // whose store holds it, such as Windows, `host-cas.pem` brings a copy along.
+    let (host, host_md2) = counts.of("host-cas");
+    let (ca, ca_md2) = counts.of("ca");
+    assert_eq!(
+        counts.of("dir"),
+        (host + ca - host_md2 - ca_md2, 0),
+        "{counts:?}"
+    );
 }
 
 /// An image without Debian's bundle path, `/etc/ssl/certs/ca-certificates.crt`.
@@ -3420,10 +3546,13 @@ async fn enforced_sandbox_without_openssl_starts_and_says_why_java_has_no_trust_
     };
     let started = start(&mut client, request).await;
     let spec = sandbox_spec(name).await;
+    let counts = cert_counts(&mut client, name).await;
 
     daemon.stop().await;
     remove_sandbox(name).await;
 
+    // Without openssl fbkd can't check the certificates, so its bundle keeps every one.
+    assert_eq!(counts.of("bundle"), counts.sources(), "{counts:?}");
     let error = started.expect("the start failed").java_trust_store_error;
     assert!(
         error

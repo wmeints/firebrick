@@ -28,40 +28,97 @@ const BUNDLE_VARS: [&str; 4] = [
 /// How long adding the CAs gets in the sandbox.
 const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Writes Firebrick's bundle at `$1`: the first system bundle the image has (Debian, Ubuntu and
-/// Alpine; RHEL and Fedora; SUSE) followed by the PEM files after `$2` that exist, replacing the
-/// old bundle at once. Then writes each certificate of those files to its own
-/// `firebrick-<file>-<n>.pem` in the directory at `$2`, after removing the ones of an earlier
-/// boot, and (re)creates the directory's hash links. The bundle doesn't need `openssl`, so it's
-/// written first. `openssl rehash` warns about the bundles, which hold more than one
-/// certificate, so its output is only shown on failure.
+/// Writes Firebrick's bundle at `$1`: the certificates of the first system bundle the image has
+/// (Debian, Ubuntu and Alpine; RHEL and Fedora; SUSE) followed by those of the PEM files after
+/// `$2` that exist, replacing the old bundle at once. Then writes each certificate of those
+/// files to its own `firebrick-<file>-<n>.pem` in the directory at `$2`, after removing the ones
+/// of an earlier boot, and (re)creates the directory's hash links.
+///
+/// Only `BEGIN CERTIFICATE` blocks are carried over, not OpenSSL's `TRUSTED CERTIFICATE` form,
+/// which none of the system bundles uses. The bundle is first written with every certificate and
+/// then replaced with the checked one, so a script that times out while checking still leaves a
+/// complete bundle behind.
+///
+/// Both leave out a certificate whose signature doesn't verify, such as a legacy root signed with
+/// MD2 from the Windows root store, which the guest agent also appends to the system bundle, and
+/// print its subject on stdout. Node ignores such a root in `NODE_EXTRA_CA_CERTS` and Claude Code
+/// warns about it on every start; as a trust anchor it makes no difference to OpenSSL. One
+/// `openssl verify` per file checks all of its certificates against the others in it, because
+/// the guest may be slow and the host can bring hundreds of roots. Only OpenSSL's signature
+/// failure (error 7) at the certificate itself leaves it out: a certificate whose issuer isn't
+/// in the file fails with another error and stays, and when `openssl` is missing or can't run the
+/// check, such as OpenSSL 1.0.2, which has no `-auth_level`, every certificate stays.
+/// `openssl rehash` warns about the bundles, which hold more than one certificate, so its output
+/// is only shown on failure.
 const SCRIPT: &str = r#"set -e
 bundle=$1
 dir=$2
 shift 2
-mkdir -p "${bundle%/*}"
-: > "$bundle.tmp"
-for system in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
-  /etc/ssl/ca-bundle.pem; do
-  [ -f "$system" ] && { awk 1 "$system" >> "$bundle.tmp"; break; }
-done
-for file in "$@"; do
-  [ -f "$file" ] && awk 1 "$file" >> "$bundle.tmp"
-done
-chmod 644 "$bundle.tmp"
-mv -f "$bundle.tmp" "$bundle"
-command -v openssl >/dev/null 2>&1 || { echo "openssl is not installed" >&2; exit 1; }
-[ -d "$dir" ] || { echo "$dir doesn't exist" >&2; exit 1; }
-rm -f "$dir"/firebrick-*.pem
-for file in "$@"; do
-  [ -f "$file" ] || continue
-  name=$(basename "$file" .pem)
-  awk -v prefix="$dir/firebrick-$name-" '
+split() {
+  awk -v prefix="$2" '
     /-----BEGIN CERTIFICATE-----/ { n++; out = prefix n ".pem" }
     out { print > out }
     /-----END CERTIFICATE-----/ { close(out); out = "" }
-  ' "$file"
+  ' "$1"
+}
+unverifiable() {
+  command -v openssl >/dev/null 2>&1 || return 0
+  [ -f "$2" ] || return 0
+  ca=$1
+  shift
+  openssl verify -check_ss_sig -no_check_time -auth_level 0 -CAfile "$ca" "$@" 2>&1 | awk '
+    /^error 7 at 0 depth / { bad = 1 }
+    /^error .*: verification failed$/ {
+      if (bad) { sub(/^error /, ""); sub(/: verification failed$/, ""); print }
+      bad = 0
+    }
+    /: OK$/ { bad = 0 }
+  '
+}
+concat() {
+  [ -f "$1" ] || return 0
+  cat "$@"
+}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/system" "$work/extra"
+: > "$work/dropped"
+for system in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
+  /etc/ssl/ca-bundle.pem; do
+  [ -f "$system" ] || continue
+  split "$system" "$work/system/"
+  unverifiable "$system" "$work"/system/*.pem >> "$work/dropped"
+  break
 done
+for file in "$@"; do
+  [ -f "$file" ] || continue
+  prefix=$work/extra/firebrick-$(basename "$file" .pem)-
+  split "$file" "$prefix"
+  unverifiable "$file" "$prefix"*.pem >> "$work/dropped"
+done
+mkdir -p "${bundle%/*}"
+{ concat "$work"/system/*.pem; concat "$work"/extra/*.pem; } > "$bundle.tmp"
+chmod 644 "$bundle.tmp"
+mv -f "$bundle.tmp" "$bundle"
+while IFS= read -r cert; do
+  [ -f "$cert" ] || continue
+  openssl x509 -in "$cert" -noout -subject
+  rm -f "$cert"
+done < "$work/dropped"
+{ concat "$work"/system/*.pem; concat "$work"/extra/*.pem; } > "$bundle.tmp"
+chmod 644 "$bundle.tmp"
+mv -f "$bundle.tmp" "$bundle"
+command -v openssl >/dev/null 2>&1 || {
+  echo "openssl is not installed, so $bundle holds every certificate unchecked and $dir has none of them" >&2
+  exit 1
+}
+[ -d "$dir" ] || { echo "$dir doesn't exist" >&2; exit 1; }
+rm -f "$dir"/firebrick-*.pem
+copy() {
+  [ -f "$1" ] || return 0
+  cp "$@" "$dir/"
+}
+copy "$work"/extra/*.pem
 out=$(openssl rehash "$dir" 2>&1) || { echo "$out" >&2; exit 1; }
 "#;
 
@@ -112,7 +169,7 @@ pub async fn apply(sb: &Sandbox) {
     }
 }
 
-/// Runs the [`SCRIPT`] as root.
+/// Runs the [`SCRIPT`] as root and logs the certificates it left out.
 async fn link(sb: &Sandbox) -> Result<(), LinkError> {
     let output = sb
         .exec_with("sh", |exec| {
@@ -130,6 +187,14 @@ async fn link(sb: &Sandbox) -> Result<(), LinkError> {
             .timeout(SCRIPT_TIMEOUT)
         })
         .await?;
+
+    for subject in String::from_utf8_lossy(output.stdout_bytes()).lines() {
+        tracing::info!(
+            "left the certificate with {subject} out of {BUNDLE_PATH} and {CERT_DIR} in sandbox \
+             {}: it names itself as its issuer, but its own key doesn't verify its signature",
+            sb.name()
+        );
+    }
 
     Ok(check_exit(&output)?)
 }
