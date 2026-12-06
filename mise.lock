@@ -38,13 +38,11 @@ specifiers = ["0.23.0"]
 
 [tools."aqua:rustsec/rustsec/cargo-audit"."platforms.linux-arm64"]
 checksum = "sha256:00eff3158429b9629abe8748e971f29f99ee53d4cff54a25072cbb15167bdda8"
-checksum_source = "mise-versions"
 url = "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-aarch64-unknown-linux-gnu-v0.23.0.tgz"
 url_api = "https://api.github.com/repos/rustsec/rustsec/releases/assets/731640864"
 
 [tools."aqua:rustsec/rustsec/cargo-audit"."platforms.linux-x64"]
 checksum = "sha256:b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59"
-checksum_source = "mise-versions"
 url = "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz"
 url_api = "https://api.github.com/repos/rustsec/rustsec/releases/assets/731640338"
 
@@ -55,7 +53,6 @@ url_api = "https://api.github.com/repos/rustsec/rustsec/releases/assets/73163924
 
 [tools."aqua:rustsec/rustsec/cargo-audit"."platforms.windows-x64"]
 checksum = "sha256:aafeb61206730029601a72e669a12231f8674427e6248d02f6cb382cb36d56b4"
-checksum_source = "mise-versions"
 url = "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-pc-windows-msvc-v0.23.0.zip"
 url_api = "https://api.github.com/repos/rustsec/rustsec/releases/assets/731651972"
 
@@ -95,7 +92,6 @@ specifiers = ["2.1.337"]
 
 [tools.claude."platforms.linux-arm64"]
 checksum = "sha256:498350d386ee30eeb623544f96ea35f3a887c61e22c482868c4fe05e2ea20f52"
-checksum_source = "mise-versions"
 url = "https://github.com/anthropics/claude-code/releases/download/v2.1.337/claude-linux-arm64.tar.gz"
 url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/833128435"
 
@@ -106,13 +102,11 @@ url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/8
 
 [tools.claude."platforms.macos-arm64"]
 checksum = "sha256:707bc55bcef0f89d7d91e1c8c70184154f626d75b1a35927b434d2e551bc5af8"
-checksum_source = "mise-versions"
 url = "https://github.com/anthropics/claude-code/releases/download/v2.1.337/claude-darwin-arm64.tar.gz"
 url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/833128443"
 
 [tools.claude."platforms.windows-x64"]
 checksum = "sha256:b153e5b55be19df57485f9a905975fbd62f2f4710b10d33d003e192389e7e692"
-checksum_source = "mise-versions"
 url = "https://github.com/anthropics/claude-code/releases/download/v2.1.337/claude-win32-x64.zip"
 url_api = "https://api.github.com/repos/anthropics/claude-code/releases/assets/833128940"
 
