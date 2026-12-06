@@ -3262,8 +3262,9 @@ async fn the_certificate_directory_trusts_the_tls_interception_ca() {
     }
 }
 
-/// Splits the host's roots that microsandbox ships into the guest into one file each and prints
-/// `untrusted` for each one that has no hash link in the certificate directory, then the
+/// Splits the host's roots that microsandbox ships into the guest into one file each, leaving out
+/// the self-issued ones whose own key doesn't verify their signature, which fbkd drops, and
+/// prints `untrusted` for each one that has no hash link in the certificate directory, then the
 /// number of roots and of the files fbkd split them into, the variables that point at the
 /// bundle and the mode of the Java trust store.
 const HOST_CAS_SCRIPT: &str = r#"dir=$(mktemp -d)
@@ -3272,6 +3273,11 @@ awk -v prefix="$dir/ca-" '
   out { print > out }
   /-----END CERTIFICATE-----/ { close(out); out = "" }
 ' /.msb/tls/host-cas.pem
+for ca in "$dir"/ca-*.pem; do
+  [ "$(openssl x509 -in "$ca" -noout -subject_hash)" = "$(openssl x509 -in "$ca" -noout -issuer_hash)" ] \
+    && ! openssl verify -check_ss_sig -no_check_time -auth_level 0 -CAfile "$ca" "$ca" >/dev/null 2>&1 \
+    && rm "$ca"
+done
 for ca in "$dir"/ca-*.pem; do
   found=
   for link in /etc/ssl/certs/"$(openssl x509 -hash -noout -in "$ca")".*; do
@@ -3331,6 +3337,77 @@ async fn a_sandbox_without_tls_interception_trusts_the_host_cas() {
         );
     }
     assert_eq!(lines.last(), Some(&"644"), "{output}");
+}
+
+/// VeriSign's legacy Class 3 root, which the Windows root store still holds. It names itself as
+/// its issuer, but it's signed with MD2, which OpenSSL 3 and Node can't verify, so Node ignores
+/// it in `NODE_EXTRA_CA_CERTS` and Claude Code warns about it.
+const MD2_ROOT: &str = "-----BEGIN CERTIFICATE-----
+MIICPDCCAaUCEHC65B0Q2Sk0tjjKewPMur8wDQYJKoZIhvcNAQECBQAwXzELMAkG
+A1UEBhMCVVMxFzAVBgNVBAoTDlZlcmlTaWduLCBJbmMuMTcwNQYDVQQLEy5DbGFz
+cyAzIFB1YmxpYyBQcmltYXJ5IENlcnRpZmljYXRpb24gQXV0aG9yaXR5MB4XDTk2
+MDEyOTAwMDAwMFoXDTI4MDgwMTIzNTk1OVowXzELMAkGA1UEBhMCVVMxFzAVBgNV
+BAoTDlZlcmlTaWduLCBJbmMuMTcwNQYDVQQLEy5DbGFzcyAzIFB1YmxpYyBQcmlt
+YXJ5IENlcnRpZmljYXRpb24gQXV0aG9yaXR5MIGfMA0GCSqGSIb3DQEBAQUAA4GN
+ADCBiQKBgQDJXFme8huKARS0EN8EQNvjV69qRUCPhAwL0TPZ2RHP7gJYHyX3KqhE
+BarsAx94f56TuZoAqiN91qyFomNFx3InzPRMxnVx0jnvT0Lwdd8KkMaOIG+YD/is
+I19wKTakyYbnsZogy1Olhec9vn2a/iRFM9x2Fe0PonFkTGUugWhFpwIDAQABMA0G
+CSqGSIb3DQEBAgUAA4GBALtMEivPLCYATxQT3ab7/AoRhIzzKBxnki98tsX63/Do
+lbwdj2wsqFHMc9ikwFPwTtYmwHYBV4GSXiHx0bH/59AhWM1pF+NEHJwZRDmJXNyc
+AA9WjQKZ7aKQRUzkuxCkPfAyAw7xzvjoyVGM5mKf5p/AfbdynMk2OmufTqj/ZA1k
+-----END CERTIFICATE-----
+";
+
+/// Prints how often the first base64 line of the certificate in `$1`, which holds its serial
+/// number, appears in the system bundle, in the bundle `NODE_EXTRA_CA_CERTS` names and in
+/// Firebrick's files in the certificate directory, then the number of certificates in that
+/// bundle.
+const MD2_ROOT_SCRIPT: &str = r#"key=$(sed -n 2p "$1")
+echo "system $(grep -c "$key" /etc/ssl/certs/ca-certificates.crt)"
+echo "bundle $(grep -c "$key" "$NODE_EXTRA_CA_CERTS")"
+echo "dir $(cat /etc/ssl/certs/firebrick-*.pem | grep -c "$key")"
+echo "certs $(grep -c 'BEGIN CERTIFICATE' "$NODE_EXTRA_CA_CERTS")"
+sleep 1
+"#;
+
+#[tokio::test]
+async fn the_bundle_leaves_out_a_root_whose_self_signature_doesnt_verify() {
+    let name: &str = &sandbox_name("network-md2-root");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("network-md2-root").await;
+    let mut client = daemon.client().await;
+    let request = StartSandboxRequest {
+        image: CURL_IMAGE.to_string(),
+        network: Some(allow_policy(false, &[])),
+        ..start_request(name)
+    };
+    start_and_wait(&mut client, request.clone()).await;
+    // The guest agent appends the host's roots to the system bundle the same way.
+    let append = "printf '%s' \"$1\" > /tmp/md2.pem; \
+                  cat /tmp/md2.pem >> /etc/ssl/certs/ca-certificates.crt";
+    run_command(&mut client, name, "sh", &["-c", append, "append", MD2_ROOT]).await;
+    stop_sandbox(&mut client, name).await;
+    start_and_wait(&mut client, request).await;
+    let script = &["-c", MD2_ROOT_SCRIPT, "md2-root", "/tmp/md2.pem"];
+    let (output, _) = run_command(&mut client, name, "sh", script).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    let lines = lines_of(&output);
+    let count = |label: &str| {
+        lines
+            .iter()
+            .find_map(|line| line.strip_prefix(label)?.strip_prefix(' '))
+            .and_then(|count| count.parse::<usize>().ok())
+    };
+    // The root is still in the system bundle, so fbkd read it there, but left it out.
+    assert!(count("system").is_some_and(|n| n >= 1), "{output}");
+    assert_eq!(count("bundle"), Some(0), "{output}");
+    assert_eq!(count("dir"), Some(0), "{output}");
+    // The other certificates of the system bundle are still in it.
+    assert!(count("certs").is_some_and(|n| n > 100), "{output}");
 }
 
 /// An image without Debian's bundle path, `/etc/ssl/certs/ca-certificates.crt`.

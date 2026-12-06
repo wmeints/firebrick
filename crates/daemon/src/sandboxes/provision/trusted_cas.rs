@@ -28,25 +28,53 @@ const BUNDLE_VARS: [&str; 4] = [
 /// How long adding the CAs gets in the sandbox.
 const SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Writes Firebrick's bundle at `$1`: the first system bundle the image has (Debian, Ubuntu and
-/// Alpine; RHEL and Fedora; SUSE) followed by the PEM files after `$2` that exist, replacing the
-/// old bundle at once. Then writes each certificate of those files to its own
-/// `firebrick-<file>-<n>.pem` in the directory at `$2`, after removing the ones of an earlier
-/// boot, and (re)creates the directory's hash links. The bundle doesn't need `openssl`, so it's
-/// written first. `openssl rehash` warns about the bundles, which hold more than one
+/// Writes Firebrick's bundle at `$1`: the certificates of the first system bundle the image has
+/// (Debian, Ubuntu and Alpine; RHEL and Fedora; SUSE) followed by those of the PEM files after
+/// `$2` that exist, replacing the old bundle at once. Then writes each certificate of those
+/// files to its own `firebrick-<file>-<n>.pem` in the directory at `$2`, after removing the ones
+/// of an earlier boot, and (re)creates the directory's hash links.
+///
+/// Both leave out a certificate that names itself as its issuer but whose own key doesn't verify
+/// its signature, such as a legacy root signed with MD2 from the Windows root store, which the
+/// guest agent also appends to the system bundle. Node ignores such a certificate in
+/// `NODE_EXTRA_CA_CERTS` and Claude Code warns about it on every start; as a trust anchor it
+/// makes no difference to OpenSSL. Without `openssl` the check is skipped, so the bundle still
+/// holds every certificate. `openssl rehash` warns about the bundles, which hold more than one
 /// certificate, so its output is only shown on failure.
 const SCRIPT: &str = r#"set -e
 bundle=$1
 dir=$2
 shift 2
-mkdir -p "${bundle%/*}"
-: > "$bundle.tmp"
+split() {
+  awk -v prefix="$2" '
+    /-----BEGIN CERTIFICATE-----/ { n++; out = prefix n ".pem" }
+    out { print > out }
+    /-----END CERTIFICATE-----/ { close(out); out = "" }
+  ' "$1"
+}
+verifiable() {
+  command -v openssl >/dev/null 2>&1 || return 0
+  set -- "$1" $(openssl x509 -in "$1" -noout -subject_hash -issuer_hash 2>/dev/null)
+  [ -n "$2" ] && [ "$2" != "$3" ] && return 0
+  openssl verify -check_ss_sig -no_check_time -auth_level 0 -CAfile "$1" "$1" >/dev/null 2>&1
+}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 for system in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
   /etc/ssl/ca-bundle.pem; do
-  [ -f "$system" ] && { awk 1 "$system" >> "$bundle.tmp"; break; }
+  [ -f "$system" ] && { mkdir "$work/system"; split "$system" "$work/system/"; break; }
 done
 for file in "$@"; do
-  [ -f "$file" ] && awk 1 "$file" >> "$bundle.tmp"
+  [ -f "$file" ] || continue
+  name=$(basename "$file" .pem)
+  mkdir "$work/$name"
+  split "$file" "$work/$name/firebrick-$name-"
+done
+mkdir -p "${bundle%/*}"
+: > "$bundle.tmp"
+for cert in "$work"/*/*.pem; do
+  [ -f "$cert" ] || continue
+  if verifiable "$cert"; then cat "$cert" >> "$bundle.tmp"; else rm -f "$cert"; fi
 done
 chmod 644 "$bundle.tmp"
 mv -f "$bundle.tmp" "$bundle"
@@ -54,13 +82,10 @@ command -v openssl >/dev/null 2>&1 || { echo "openssl is not installed" >&2; exi
 [ -d "$dir" ] || { echo "$dir doesn't exist" >&2; exit 1; }
 rm -f "$dir"/firebrick-*.pem
 for file in "$@"; do
-  [ -f "$file" ] || continue
   name=$(basename "$file" .pem)
-  awk -v prefix="$dir/firebrick-$name-" '
-    /-----BEGIN CERTIFICATE-----/ { n++; out = prefix n ".pem" }
-    out { print > out }
-    /-----END CERTIFICATE-----/ { close(out); out = "" }
-  ' "$file"
+  for cert in "$work/$name"/*.pem; do
+    [ -f "$cert" ] && cp "$cert" "$dir/"
+  done
 done
 out=$(openssl rehash "$dir" 2>&1) || { echo "$out" >&2; exit 1; }
 "#;

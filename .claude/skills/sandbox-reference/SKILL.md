@@ -314,6 +314,14 @@ exit race, were verified on 0.7.8 by running VMs and only checked against the
 - The guest trusts the interception CA in its system store
   (`/etc/ssl/certs/ca-certificates.crt`), so `curl` in a Debian image accepts
   intercepted HTTPS.
+- With `trust_host_cas`, the `msb` process, not the SDK, collects the host's
+  roots with `rustls_native_certs` at every boot (`collect_host_cas` in
+  `$N/engine/tls/host_cas.rs`), without filtering, and writes them to
+  `/.msb/tls/host-cas.pem`; the guest agent appends them to the system bundle as
+  well. On Windows they include legacy roots such as VeriSign's MD2-signed Class
+  3 root, whose self-signature OpenSSL 3 and Node can't verify, so
+  `trusted_cas.rs` leaves such roots out of Firebrick's bundle. Verified on
+  0.7.16.
 - `.http(|h| h.deny_response(true).deny_message(..))` answers a denied HTTP/1.x
   request, also over intercepted HTTPS, with `403 Forbidden` and the message
   (`{host}` is the denied host). Since 0.7.11 this needs

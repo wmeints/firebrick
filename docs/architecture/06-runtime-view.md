@@ -552,6 +552,16 @@ has (`/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt` or
 `/etc/ssl/ca-bundle.pem`), followed by the two files, replacing the old bundle
 at once. A sandbox that was already running keeps the bundle of its boot.
 
+The bundle leaves out every certificate that names itself as its issuer but
+whose own key doesn't verify its signature, which `openssl verify -check_ss_sig`
+checks. The Windows root store still holds VeriSign's Class 3 root from 1996,
+signed with MD2, which OpenSSL 3 can't verify. The guest agent appends it to the
+system bundle and microsandbox writes it to `host-cas.pem`. Node ignores such a
+certificate in `NODE_EXTRA_CA_CERTS`, and Claude Code warns about it each time
+it starts. As a trust anchor it makes no difference to OpenSSL, which doesn't
+check an anchor's own signature. Without `openssl` the bundle keeps every
+certificate.
+
 microsandbox points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and
 `NODE_EXTRA_CA_CERTS` at the system bundle only with TLS interception, so fbkd
 sets them to Firebrick's bundle in every sandbox with a network, unless the
@@ -568,12 +578,12 @@ The certificate directory `/etc/ssl/certs`, where OpenSSL looks certificates up
 by their hash, gets neither file from the agent. A client that only reads the
 directory, such as one started with `SSL_CERT_DIR=/usr/lib/ssl/certs` and no
 bundle, would reject them with `self-signed certificate in certificate chain`.
-In the same step fbkd therefore writes each certificate of the two files to its
-own `/etc/ssl/certs/firebrick-<file>-<n>.pem`, after removing the ones of an
-earlier boot, and runs `openssl rehash /etc/ssl/certs`. When the image has no
-`openssl` or no `/etc/ssl/certs`, or the script fails, fbkd logs a warning
-naming the sandbox and the reason; the bundle is written before the step needs
-`openssl`, and the system bundle still holds the CAs.
+In the same step fbkd therefore writes each certificate of the two files that
+the bundle keeps to its own `/etc/ssl/certs/firebrick-<file>-<n>.pem`, after
+removing the ones of an earlier boot, and runs `openssl rehash /etc/ssl/certs`.
+When the image has no `openssl` or no `/etc/ssl/certs`, or the script fails,
+fbkd logs a warning naming the sandbox and the reason; the bundle is written
+before the step needs `openssl`, and the system bundle still holds the CAs.
 
 microsandbox has no API to turn on `trust_host_cas` for an existing sandbox, so
 one created before fbkd set it gets the host's roots the next time it's
