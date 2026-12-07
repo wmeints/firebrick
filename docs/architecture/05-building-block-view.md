@@ -398,6 +398,9 @@ C4Component
   - `tunnel` - Serves an `SshTunnel` connection with microsandbox's SSH server
     over an in-memory pipe, copying bytes in both directions until the SSH
     session closes. `sandboxes` boots the sandbox when needed.
+- `records` - Looks sandboxes up as microsandbox `SandboxRecord`s, which neither
+  boot a stopped sandbox nor read its status and config again on every call
+  ([ADR 0071](decisions/0071-look-up-sandboxes-as-microsandbox-records.md)).
 - `sandboxes` - Manages sandboxes on top of microsandbox, without knowing about
   gRPC. `SandboxManager` is its interface; private submodules hold its errors
   (`error`), the status and listing of sandboxes (`status`), the settings a
@@ -479,7 +482,7 @@ C4Component
   it asks the sandbox's runtime and reports `Running` when the runtime doesn't
   answer within 250 ms, as on a busy host. So for a sandbox microsandbox reports
   as running, `ListSandboxes`, `GetSandbox`, `UpdateNetwork` and
-  `UpgradeSandbox` ask the runtime again through `SandboxHandle::pause_state`,
+  `UpgradeSandbox` ask the runtime again through `SandboxRecord::pause_state`,
   retrying failed requests for up to 10 seconds with a freshly read sandbox.
   When the runtime still doesn't answer, `ListSandboxes` reports the sandbox as
   `UNKNOWN` and the other calls fail with `INTERNAL`, instead of guessing. A

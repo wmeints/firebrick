@@ -1,9 +1,10 @@
 //! The size of a sandbox's root disk: set when the sandbox is created, and grown when an
 //! existing sandbox starts with a larger requested size. microsandbox can't shrink a root disk.
 
+use crate::records;
 use firebrick_spec::MIN_ROOT_DISK_MIB;
 use microsandbox::Sandbox;
-use microsandbox::sandbox::{RootDisk, RootfsSource, SandboxHandle, SandboxSpec};
+use microsandbox::sandbox::{RootDisk, RootfsSource, SandboxRecord, SandboxSpec};
 
 /// A root disk of an existing sandbox that didn't get the requested size. The sandbox still
 /// starts with its current disk.
@@ -58,7 +59,7 @@ pub(super) fn current_mib(spec: &SandboxSpec) -> Option<u32> {
 
 /// Grows the root disk of the stopped sandbox to `requested_mib` when it's smaller. Returns a
 /// notice when the disk keeps another size than requested, also when its size can't be read.
-pub(super) async fn grow_stopped(sb: &SandboxHandle, requested_mib: u32) -> Option<RootDiskNotice> {
+pub(super) async fn grow_stopped(sb: &SandboxRecord, requested_mib: u32) -> Option<RootDiskNotice> {
     let current_mib = match current_of(sb) {
         Ok(current_mib) => current_mib?,
         Err(err) => {
@@ -84,7 +85,7 @@ pub(super) async fn grow_stopped(sb: &SandboxHandle, requested_mib: u32) -> Opti
 
 /// Returns a notice when the running sandbox's root disk has another size than
 /// `requested_mib`, which it keeps until it restarts.
-pub(super) fn pending(sb: &SandboxHandle, requested_mib: u32) -> Option<RootDiskNotice> {
+pub(super) fn pending(sb: &SandboxRecord, requested_mib: u32) -> Option<RootDiskNotice> {
     let current_mib = current_of(sb).ok()??;
     let Action::Notice(reason) = action(current_mib, requested_mib, true) else {
         return None;
@@ -102,7 +103,10 @@ pub(super) fn pending(sb: &SandboxHandle, requested_mib: u32) -> Option<RootDisk
 /// start would compare the requested size with the wrong one. Only logs a warning when that
 /// fails, because the sandbox runs on the right disk anyway.
 pub(super) async fn record(sb: &Sandbox, size_mib: u32) {
-    if current_mib(&sb.config().spec).is_none_or(|current| current >= size_mib) {
+    let Some(spec) = records::spec_or_warn(sb, "its root disk size isn't recorded").await else {
+        return;
+    };
+    if current_mib(&spec).is_none_or(|current| current >= size_mib) {
         return;
     }
 
@@ -121,7 +125,7 @@ pub(super) async fn record(sb: &Sandbox, size_mib: u32) {
 
 /// Returns the size of the sandbox's root disk, or `None` when it can't be resized. Logs a
 /// warning and returns the error when the sandbox's config can't be read.
-fn current_of(sb: &SandboxHandle) -> Result<Option<u32>, String> {
+fn current_of(sb: &SandboxRecord) -> Result<Option<u32>, String> {
     sb.config()
         .map(|config| current_mib(&config.spec))
         .map_err(|err| {
@@ -144,7 +148,7 @@ fn action(current_mib: u32, requested_mib: u32, running: bool) -> Action {
 }
 
 /// Grows the stopped sandbox's root disk, returning the reason with the error when that fails.
-async fn grow(sb: &SandboxHandle, current_mib: u32, requested_mib: u32) -> Option<NoticeReason> {
+async fn grow(sb: &SandboxRecord, current_mib: u32, requested_mib: u32) -> Option<NoticeReason> {
     match sb.modify().root_disk_size(requested_mib).apply().await {
         Ok(_) => {
             tracing::info!(

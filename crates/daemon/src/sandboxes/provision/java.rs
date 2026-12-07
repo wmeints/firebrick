@@ -5,6 +5,7 @@
 //! doesn't belong to a JDK, so it also covers JDKs installed after the sandbox started.
 
 use super::{BUNDLE_PATH, ExitError, check_exit, has_network};
+use crate::records;
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -110,9 +111,12 @@ fn with_trust_store(own: Option<String>) -> String {
 /// (Re)builds the trust store as root from Firebrick's bundle when the running sandbox
 /// has a network, so the store follows changes to the bundle. A failed build logs a warning and
 /// returns the reason, so the caller can show it: the sandbox is still usable without the
-/// store, but Java trusts neither the host's roots nor the interception CA.
+/// store, but Java trusts neither the host's roots nor the interception CA. When the sandbox's
+/// config can't be read, it only logs a warning and leaves the store as it is, because the
+/// image isn't the reason.
 pub async fn apply(sb: &Sandbox) -> Result<(), BuildError> {
-    if !has_network(&sb.config().spec) {
+    let spec = records::spec_or_warn(sb, "its Java trust store isn't rebuilt").await;
+    if !spec.is_some_and(|spec| has_network(&spec)) {
         return Ok(());
     }
 

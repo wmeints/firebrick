@@ -13,7 +13,7 @@ use crate::sandboxes::provision::{self};
 use crate::ssh;
 use firebrick_spec::{MountSpec, VolumesSpec};
 use microsandbox::sandbox::{
-    HostPermissions, MountBuilder, OwnedVolumeStorage, SandboxBuilder, SandboxHandle, SandboxSpec,
+    HostPermissions, MountBuilder, OwnedVolumeStorage, SandboxBuilder, SandboxRecord, SandboxSpec,
     VolumeMount,
 };
 use microsandbox::{MicrosandboxError, Sandbox};
@@ -24,13 +24,13 @@ use std::path::Path;
 const DOCKER_DATA_PATH: &str = "/var/lib/docker";
 
 /// Returns the guest path a sandbox mounts its workspace at, which is its working directory.
-pub(super) fn workspace_path_of(handle: &SandboxHandle) -> Option<String> {
+pub(super) fn workspace_path_of(handle: &SandboxRecord) -> Option<String> {
     handle.config().ok()?.spec.runtime.workdir
 }
 
 /// Returns the host directory a sandbox bind-mounts at its workspace path. microsandbox stores
 /// the host path canonicalized when it creates the sandbox.
-fn workspace_host_path_of(handle: &SandboxHandle) -> Option<String> {
+fn workspace_host_path_of(handle: &SandboxRecord) -> Option<String> {
     workspace_host_path_in(&handle.config().ok()?.spec)
 }
 
@@ -75,7 +75,7 @@ pub(super) struct Workspace {
 
 impl SandboxSettings {
     /// Reads the settings of an existing sandbox from the config microsandbox stores for it.
-    pub(super) fn of(handle: &SandboxHandle) -> Result<Self, MicrosandboxError> {
+    pub(super) fn of(handle: &SandboxRecord) -> Result<Self, MicrosandboxError> {
         let spec = handle.config()?.spec;
         let workspace = workspace_host_path_of(handle)
             .zip(workspace_path_of(handle))

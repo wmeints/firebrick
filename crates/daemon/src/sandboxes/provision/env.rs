@@ -3,7 +3,7 @@
 //! only changes those and leaves the image's variables alone.
 
 use microsandbox::MicrosandboxError;
-use microsandbox::sandbox::{SandboxBuilder, SandboxHandle, SandboxSpec};
+use microsandbox::sandbox::{SandboxBuilder, SandboxRecord, SandboxSpec};
 use std::collections::BTreeMap;
 
 /// Label that stores the names of the variables a sandbox got from its spec, comma-separated.
@@ -49,7 +49,7 @@ fn names(spec: &SandboxSpec) -> impl Iterator<Item = &str> {
 /// next start on: sets the new and changed ones and removes the ones that are gone. Does
 /// nothing when the sandbox already has them.
 pub async fn sync(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     env: &BTreeMap<String, String>,
 ) -> Result<(), MicrosandboxError> {
     let stored = stored(&sb.config()?.spec);
@@ -79,7 +79,7 @@ pub async fn sync(
 /// Whether the variables differ from the ones the sandbox got from its spec. Fails when the
 /// sandbox's config can't be read.
 pub fn differs(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     env: &BTreeMap<String, String>,
 ) -> Result<bool, MicrosandboxError> {
     Ok(stored(&sb.config()?.spec) != *env)

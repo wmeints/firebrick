@@ -216,6 +216,13 @@ fn assert_exists(path: &Path) {
     assert!(path.exists(), "{} does not exist", path.display());
 }
 
+/// Asserts that the directory exists and holds at least one entry.
+#[cfg(unix)]
+fn assert_has_entries(dir: &Path) {
+    let has_entries = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some());
+    assert!(has_entries, "{} has no entries", dir.display());
+}
+
 #[tokio::test]
 async fn sandbox_without_msb_home_lands_in_firebrick_home() {
     let mut daemon = Daemon::start();
@@ -293,7 +300,10 @@ fn assert_in_firebrick_home(root: &Path) {
     assert_exists(&home.join("bin").join(msb));
     assert_exists(&home.join("db/msb.db"));
     assert_exists(&home.join("sandboxes").join(NAME));
-    assert_exists(&home.join("tls/ca.crt"));
+    // Since microsandbox 0.8 each sandbox gets its own interception CA in `sandbox-tls`. On
+    // Windows it may go to a store in the user's profile instead.
+    #[cfg(unix)]
+    assert_has_entries(&home.join("sandbox-tls"));
     let default_home = root.join("home/.microsandbox");
     assert!(
         !default_home.exists(),

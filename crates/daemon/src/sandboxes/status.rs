@@ -3,8 +3,9 @@
 
 use super::SandboxInfo;
 use super::error::SandboxError;
-use microsandbox::sandbox::{SandboxHandle, SandboxStatus};
-use microsandbox::{MicrosandboxError, Sandbox};
+use crate::records;
+use microsandbox::MicrosandboxError;
+use microsandbox::sandbox::{SandboxRecord, SandboxStatus};
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
@@ -23,7 +24,7 @@ pub(super) const UPDATING_NETWORK: &str = "updating its network rules";
 /// Fails with `FailedPrecondition` when the sandbox is paused, because a recreated sandbox
 /// can't be paused again. `action` names what the caller was about to do, such as
 /// [`UPGRADING`].
-pub(super) async fn refuse_paused(sb: &SandboxHandle, action: &str) -> Result<(), SandboxError> {
+pub(super) async fn refuse_paused(sb: &SandboxRecord, action: &str) -> Result<(), SandboxError> {
     if current_status(sb).await? != SandboxStatus::Paused {
         return Ok(());
     }
@@ -38,8 +39,8 @@ fn paused(name: &str, action: &str) -> SandboxError {
 }
 
 /// Returns the sandbox with the name.
-pub(super) async fn get_sandbox(name: &str) -> Result<SandboxHandle, SandboxError> {
-    Sandbox::get(name).await.map_err(|err| match err {
+pub(super) async fn get_sandbox(name: &str) -> Result<SandboxRecord, SandboxError> {
+    records::get(name).await.map_err(|err| match err {
         MicrosandboxError::SandboxNotFound(_) => {
             SandboxError::not_found("couldn't find specified sandbox")
         }
@@ -51,7 +52,7 @@ pub(super) async fn get_sandbox(name: &str) -> Result<SandboxHandle, SandboxErro
 }
 
 /// Stops the sandbox gracefully, and kills it when it hasn't stopped within `timeout`.
-pub async fn stop_or_kill(sb: &SandboxHandle, timeout: Duration) -> Result<(), MicrosandboxError> {
+pub async fn stop_or_kill(sb: &SandboxRecord, timeout: Duration) -> Result<(), MicrosandboxError> {
     match sb.stop_with_timeout(timeout).await {
         Err(MicrosandboxError::StopTimeout { .. }) => {
             tracing::warn!(
@@ -66,7 +67,7 @@ pub async fn stop_or_kill(sb: &SandboxHandle, timeout: Duration) -> Result<(), M
 
 /// Returns the status of the sandbox, see [`observed_status`]. Fails when the runtime doesn't
 /// report whether the sandbox is paused, instead of guessing.
-pub(super) async fn current_status(sb: &SandboxHandle) -> Result<SandboxStatus, SandboxError> {
+pub(super) async fn current_status(sb: &SandboxRecord) -> Result<SandboxStatus, SandboxError> {
     observed_status(sb).await?.ok_or_else(|| {
         SandboxError::internal(format!(
             "the runtime of sandbox {} didn't report whether it's paused; try again, or stop \
@@ -80,7 +81,7 @@ pub(super) async fn current_status(sb: &SandboxHandle) -> Result<SandboxStatus, 
 /// runtime doesn't say within 250 ms that it's paused, which happens on a busy host, so this
 /// asks the runtime of a running sandbox again and waits up to [`PAUSE_STATE_TIMEOUT`]. Returns
 /// `None` when the runtime doesn't answer in time.
-async fn observed_status(sb: &SandboxHandle) -> Result<Option<SandboxStatus>, SandboxError> {
+async fn observed_status(sb: &SandboxRecord) -> Result<Option<SandboxStatus>, SandboxError> {
     match timeout(PAUSE_STATE_TIMEOUT, ask_pause_state(sb)).await {
         Ok(status) => status.map(Some),
         Err(_) => {
@@ -96,7 +97,7 @@ async fn observed_status(sb: &SandboxHandle) -> Result<Option<SandboxStatus>, Sa
 
 /// Returns the info of a listed sandbox, without a status when its runtime doesn't report
 /// whether it's paused, or `None` when it was removed after it was listed.
-pub(super) async fn listed_info(sb: &SandboxHandle) -> Result<Option<SandboxInfo>, SandboxError> {
+pub(super) async fn listed_info(sb: &SandboxRecord) -> Result<Option<SandboxInfo>, SandboxError> {
     match observed_status(sb).await {
         Ok(status) => Ok(Some(SandboxInfo::of(sb, status))),
         Err(SandboxError::NotFound(_)) => {
@@ -112,7 +113,7 @@ pub(super) async fn listed_info(sb: &SandboxHandle) -> Result<Option<SandboxInfo
 /// the next request opens a new one, so a failed request is retried. Each retry gets the
 /// sandbox again, because it may have stopped, been removed or been replaced in the meantime,
 /// and microsandbox refuses requests through the handle of a replaced sandbox.
-async fn ask_pause_state(sb: &SandboxHandle) -> Result<SandboxStatus, SandboxError> {
+async fn ask_pause_state(sb: &SandboxRecord) -> Result<SandboxStatus, SandboxError> {
     if let Some(status) = try_pause_state(sb).await {
         return Ok(status);
     }
@@ -128,7 +129,7 @@ async fn ask_pause_state(sb: &SandboxHandle) -> Result<SandboxStatus, SandboxErr
 
 /// Returns the status of the sandbox, asking its runtime once whether it's paused when
 /// microsandbox reports it as running. Returns `None` when that request fails.
-async fn try_pause_state(sb: &SandboxHandle) -> Option<SandboxStatus> {
+async fn try_pause_state(sb: &SandboxRecord) -> Option<SandboxStatus> {
     let status = sb.status_snapshot();
 
     if status != SandboxStatus::Running {
@@ -165,7 +166,7 @@ pub(super) fn is_live(status: SandboxStatus) -> bool {
 }
 
 /// Returns every sandbox, following the list cursor across pages.
-pub(super) async fn list_all_sandboxes() -> Result<Vec<SandboxHandle>, SandboxError> {
+pub(super) async fn list_all_sandboxes() -> Result<Vec<SandboxRecord>, SandboxError> {
     list_all().await.map_err(|err| {
         tracing::error!(error = ?err, "failed to list sandboxes");
         SandboxError::internal("failed to list sandboxes")
@@ -177,32 +178,32 @@ const LIST_ATTEMPTS: u32 = 5;
 
 /// Returns every sandbox in the microsandbox home, following the list cursor across pages.
 ///
-/// microsandbox reloads each sandbox of a page after reading the page, so a sandbox that
-/// another process removes in between fails the listing with `SandboxNotFound`. The listing
-/// then starts over, up to [`LIST_ATTEMPTS`] times.
-pub async fn list_all() -> Result<Vec<SandboxHandle>, MicrosandboxError> {
+/// microsandbox reconciles each sandbox of a page with its runtime state after reading the
+/// page, so a sandbox that another process removes in between fails the listing with
+/// `SandboxNotFound`. The listing then starts over, up to [`LIST_ATTEMPTS`] times.
+pub async fn list_all() -> Result<Vec<SandboxRecord>, MicrosandboxError> {
     retry_while_not_found(list_pages).await
 }
 
 /// Lists every page of sandboxes once.
-async fn list_pages() -> Result<Vec<SandboxHandle>, MicrosandboxError> {
+async fn list_pages() -> Result<Vec<SandboxRecord>, MicrosandboxError> {
     let mut sandboxes = vec![];
     let mut next_cursor: Option<String> = None;
 
     loop {
-        let result = Sandbox::list_with(|opt| match next_cursor.take() {
+        let (page, cursor) = records::list_with(|opt| match next_cursor.take() {
             Some(cursor) => opt.cursor(cursor),
             None => opt,
         })
         .await?;
 
-        sandboxes.extend(result.sandboxes);
+        sandboxes.extend(page);
 
-        if result.next_cursor.is_none() {
+        if cursor.is_none() {
             break;
         }
 
-        next_cursor = result.next_cursor;
+        next_cursor = cursor;
     }
 
     Ok(sandboxes)

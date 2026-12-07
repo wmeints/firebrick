@@ -29,14 +29,14 @@ use firebrick_daemon::guest::netlog;
 use firebrick_daemon::guest::open::{self, Opener};
 use firebrick_daemon::sandboxes::provision::{dns, env, mise};
 use firebrick_daemon::secrets::{self, Secret, SecretStore};
-use firebrick_daemon::{certificate, sandboxes, server};
+use firebrick_daemon::{certificate, records, sandboxes, server};
 use firebrick_utils::ipc;
 use hyper_util::rt::TokioIo;
 use microsandbox::sandbox::{
-    OwnedVolumeStorage, RootDisk, RootfsSource, SandboxHandle, SandboxSpec, SshOutput, VolumeMount,
+    OwnedVolumeStorage, RootDisk, RootfsSource, SandboxRecord, SandboxSpec, SshOutput, VolumeMount,
     VsockSocketType,
 };
-use microsandbox::snapshot::{Snapshot, SnapshotHandle};
+use microsandbox::snapshot::{Checkpoint, Snapshot};
 use microsandbox::{MicrosandboxError, MicrosandboxResult, Sandbox};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -408,7 +408,7 @@ fn panic_unusable_home(err: impl std::fmt::Display) -> ! {
 
 /// Kills and removes a sandbox of a dead test process. A failure is logged, so one broken
 /// leftover doesn't fail the run.
-async fn remove_stale_sandbox(sb: &SandboxHandle) {
+async fn remove_stale_sandbox(sb: &SandboxRecord) {
     let removed = match sb.kill().await {
         Ok(()) => sb.remove().await,
         Err(err) => Err(err),
@@ -453,7 +453,7 @@ fn remove_stale_files_in(dir: &Path) {
 /// Stops and removes a sandbox, its workspace, its network log and its clipboard socket,
 /// including ones left over from an earlier (failed) run.
 async fn remove_sandbox(name: &str) {
-    if let Ok(sb) = Sandbox::get(name).await {
+    if let Ok(sb) = records::get(name).await {
         let _ = sb.stop().await;
         let _ = sb.remove().await;
     }
@@ -573,7 +573,7 @@ async fn stop_sandbox(client: &mut SandboxManagementServiceClient<Channel>, name
 
 /// Returns the configuration microsandbox stores for the sandbox.
 async fn sandbox_spec(name: &str) -> SandboxSpec {
-    Sandbox::get(name)
+    records::get(name)
         .await
         .expect("failed to get sandbox")
         .config()
@@ -1114,7 +1114,7 @@ async fn start_sandbox_with_init_explains_missing_init() {
         "{}",
         status.message()
     );
-    assert!(Sandbox::get(name).await.is_err(), "failed sandbox was kept");
+    assert!(records::get(name).await.is_err(), "failed sandbox was kept");
 
     daemon.stop().await;
     remove_sandbox(name).await;
@@ -1144,7 +1144,7 @@ async fn start_sandbox_with_unknown_image_tag_names_the_image() {
         status.message(),
         format!("failed to create sandbox: image {IMAGE} doesn't exist")
     );
-    assert!(Sandbox::get(name).await.is_err(), "failed sandbox was kept");
+    assert!(records::get(name).await.is_err(), "failed sandbox was kept");
 
     daemon.stop().await;
     remove_sandbox(name).await;
@@ -1181,7 +1181,7 @@ async fn start_sandbox_rejects_invalid_resources() {
             Code::InvalidArgument,
             "{memory:?}, {docker:?}"
         );
-        assert!(Sandbox::get(name).await.is_err(), "sandbox was created");
+        assert!(records::get(name).await.is_err(), "sandbox was created");
     }
 
     daemon.stop().await;
@@ -1280,7 +1280,7 @@ async fn stop_or_kill_kills_sandbox_that_misses_the_timeout() {
 
     // A zero budget makes the graceful stop time out before it asks the guest to shut down,
     // so only the kill can stop the sandbox.
-    let sb = Sandbox::get(name).await.expect("failed to get sandbox");
+    let sb = records::get(name).await.expect("failed to get sandbox");
     sandboxes::stop_or_kill(&sb, Duration::ZERO)
         .await
         .expect("failed to stop or kill sandbox");
@@ -1532,7 +1532,7 @@ async fn attach_applies_window_size_and_resize() {
 
 /// Waits until no process with the name runs in the sandbox.
 async fn wait_for_process_exit(sandbox: &str, process: &str) {
-    let sb = Sandbox::get(sandbox)
+    let sb = records::get(sandbox)
         .await
         .expect("sandbox disappeared")
         .connect()
@@ -1592,7 +1592,7 @@ async fn guest_kernel_has_the_options_kind_and_cilium_need() {
     let daemon = TestDaemon::start("guest-kernel").await;
     let mut client = daemon.client().await;
     start_running_sandbox(&mut client, name).await;
-    let sb = Sandbox::get(name)
+    let sb = records::get(name)
         .await
         .expect("sandbox disappeared")
         .connect()
@@ -1711,7 +1711,7 @@ async fn ssh_output_after(test: &str, prepare: &str, command: &str) -> SshOutput
     let mut client = daemon.client().await;
     start_running_sandbox(&mut client, name).await;
 
-    let sb = Sandbox::get(name)
+    let sb = records::get(name)
         .await
         .expect("sandbox disappeared")
         .connect()
@@ -1951,7 +1951,7 @@ async fn start_sandbox_rejects_mount_at_workspace_guest_path() {
     let daemon = TestDaemon::start("mount-conflict").await;
     let mut client = daemon.client().await;
     let status = start(&mut client, request).await.unwrap_err();
-    let exists = Sandbox::get(name).await.is_ok();
+    let exists = records::get(name).await.is_ok();
 
     daemon.stop().await;
     remove_sandbox(name).await;
@@ -2090,7 +2090,7 @@ fn git_request(name: &str, git_identity: Option<GitIdentity>) -> StartSandboxReq
 
 /// Returns the default user's global `user.name` and `user.email` in the sandbox.
 async fn global_identity(name: &str) -> (String, String) {
-    let sb = Sandbox::get(name)
+    let sb = records::get(name)
         .await
         .expect("sandbox disappeared")
         .connect()
@@ -2171,7 +2171,7 @@ async fn start_succeeds_with_a_git_identity_when_the_image_has_no_git() {
     };
     let started = start(&mut client, request).await;
     let status = get_sandbox(&mut client, name).await.status();
-    let sb = Sandbox::get(name)
+    let sb = records::get(name)
         .await
         .expect("sandbox disappeared")
         .connect()
@@ -2377,7 +2377,7 @@ async fn existing_sandbox_sees_added_secret_after_restart() {
     let mut client = daemon.client().await;
     start_running_sandbox(&mut client, name).await;
 
-    let handle = Sandbox::get(name).await.unwrap();
+    let handle = records::get(name).await.unwrap();
     secrets::add_to_sandbox(&handle, &test_secret("FIREBRICK_IT_TOKEN"))
         .await
         .expect("failed to add secret");
@@ -2411,7 +2411,7 @@ async fn existing_sandbox_loses_removed_secret_after_restart() {
 
     // The RemoveSecret RPC would change every firebrick sandbox on the host, so remove the secret
     // from the test sandbox only.
-    let handle = Sandbox::get(name).await.unwrap();
+    let handle = records::get(name).await.unwrap();
     secrets::remove_from_sandbox(&handle, "FIREBRICK_IT_TOKEN")
         .await
         .expect("failed to remove secret");
@@ -3076,7 +3076,7 @@ async fn guest_resolves_through_host_dns_servers_under_the_network_policy() {
 
     let resolv_conf = ["-c", RESOLV_CONF_SCRIPT];
     let (at_start, _) = run_command(&mut client, name, "sh", &resolv_conf).await;
-    let sb = Sandbox::get(name).await.unwrap().connect().await.unwrap();
+    let sb = records::get(name).await.unwrap().connect().await.unwrap();
     let args = [
         "-c",
         RESOLVE_SCRIPT,
@@ -3839,36 +3839,61 @@ async fn after_update(
     }
 }
 
-/// Returns the snapshots that updating the sandbox's network rules or upgrading it left behind.
-async fn network_snapshots(name: &str) -> Vec<SnapshotHandle> {
-    let prefixes = ["network", "upgrade"].map(|kind| format!("firebrick-{kind}-{name}-"));
-    let recreated = |n: &str| prefixes.iter().any(|prefix| n.starts_with(prefix));
+/// Returns whether `snapshot` is the name of a snapshot, or of its group, that updating the
+/// network rules of the sandbox or upgrading it made.
+fn is_recreate_snapshot(name: &str, snapshot: &str) -> bool {
+    ["network", "upgrade"]
+        .iter()
+        .any(|kind| snapshot.starts_with(&format!("firebrick-{kind}-{name}-")))
+}
 
-    Snapshot::list()
+/// Returns the snapshots that updating the sandbox's network rules or upgrading it left behind.
+async fn network_snapshots(name: &str) -> Vec<Checkpoint> {
+    Checkpoint::list()
         .await
         .expect("failed to list snapshots")
         .into_iter()
-        .filter(|snapshot| snapshot.name().is_some_and(recreated))
+        .filter(|snapshot| {
+            snapshot
+                .name()
+                .is_some_and(|n| is_recreate_snapshot(name, n))
+        })
         .collect()
 }
 
-/// Returns the names of the snapshots that updating the sandbox's network rules or upgrading it
-/// left behind.
-async fn leftover_snapshots(name: &str) -> Vec<String> {
-    network_snapshots(name)
+/// Returns the snapshot groups that updating the sandbox's network rules or upgrading it left
+/// behind. Each recreate captures into a group of its own, named like its snapshot.
+async fn network_snapshot_groups(name: &str) -> Vec<Snapshot> {
+    Snapshot::list()
         .await
-        .iter()
-        .filter_map(|snapshot| snapshot.name().map(ToString::to_string))
+        .expect("failed to list snapshot groups")
+        .into_iter()
+        .filter(|group| is_recreate_snapshot(name, group.name()))
         .collect()
 }
 
-/// Removes the sandbox like `remove_sandbox`, and the snapshots a failed update of its network
-/// rules kept.
+/// Returns the names of the snapshots and snapshot groups that updating the sandbox's network
+/// rules or upgrading it left behind, so an empty group left after its snapshot counts too.
+async fn leftover_snapshots(name: &str) -> Vec<String> {
+    let snapshots = network_snapshots(name).await;
+    let snapshots = snapshots.iter().filter_map(|snapshot| snapshot.name());
+    let groups = network_snapshot_groups(name).await;
+    let mut names: Vec<String> = snapshots
+        .chain(groups.iter().map(Snapshot::name))
+        .map(ToString::to_string)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Removes the sandbox like `remove_sandbox`, and the snapshot groups a failed update of its
+/// network rules kept, with their snapshots.
 async fn remove_sandbox_and_snapshots(name: &str) {
     remove_sandbox(name).await;
 
-    for snapshot in network_snapshots(name).await {
-        let _ = snapshot.remove(true).await;
+    for group in network_snapshot_groups(name).await {
+        let _ = group.remove().await;
     }
 }
 
@@ -3949,7 +3974,7 @@ async fn update_network_removes_its_snapshot_after_a_reader_releases_it() {
     let daemon = TestDaemon::start("update-leased").await;
     let mut client = daemon.client().await;
     start_running_sandbox(&mut client, name).await;
-    let reader = hold_snapshot_leases(snapshot_group(name), Duration::from_secs(3));
+    let reader = hold_snapshot_leases(name, Duration::from_secs(3));
 
     let updated = update_network(&mut client, name, allow_policy(true, &["example.com"])).await;
     let held = reader.join();
@@ -3963,27 +3988,24 @@ async fn update_network_removes_its_snapshot_after_a_reader_releases_it() {
     assert!(snapshots.is_empty(), "{snapshots:?}");
 }
 
-/// Returns the directory microsandbox keeps the snapshots of the sandbox in.
-fn snapshot_group(name: &str) -> PathBuf {
+/// Returns the directory microsandbox keeps snapshot groups in.
+fn snapshots_dir() -> PathBuf {
     microsandbox::config::config()
         .unwrap()
         .home()
         .join("snapshots")
-        .join(name)
 }
 
-/// Waits in a thread until the snapshot group holds a snapshot, then holds a reader lease on
-/// each of its entries for `hold`, like a concurrent microsandbox operation that reads it.
-fn hold_snapshot_leases(group: PathBuf, hold: Duration) -> std::thread::JoinHandle<()> {
+/// Waits in a thread until updating the network rules of the sandbox has captured a snapshot,
+/// in a group of its own named like the snapshot, then holds a reader lease on each of the
+/// group's entries for `hold`, like a concurrent microsandbox operation that reads it.
+fn hold_snapshot_leases(name: &str, hold: Duration) -> std::thread::JoinHandle<()> {
+    let prefix = format!("firebrick-network-{name}-");
+
     std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + STATUS_TIMEOUT;
+        let leases_dir = wait_for_group_leases(&prefix);
 
-        while !has_snapshot(&group) {
-            assert!(std::time::Instant::now() < deadline, "no snapshot appeared");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-
-        let leases: Vec<std::fs::File> = std::fs::read_dir(group.join(".msb-leases"))
+        let leases: Vec<std::fs::File> = std::fs::read_dir(leases_dir)
             .unwrap()
             .map(|entry| std::fs::File::open(entry.unwrap().path()).unwrap())
             .collect();
@@ -3996,13 +4018,29 @@ fn hold_snapshot_leases(group: PathBuf, hold: Duration) -> std::thread::JoinHand
     })
 }
 
-/// Returns whether the snapshot group holds a snapshot.
-fn has_snapshot(group: &Path) -> bool {
-    std::fs::read_dir(group).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.file_name().to_string_lossy().starts_with("snap_"))
-    })
+/// Waits until a snapshot group whose name starts with `prefix` holds the lease of a snapshot,
+/// and returns its lease directory.
+fn wait_for_group_leases(prefix: &str) -> PathBuf {
+    let deadline = std::time::Instant::now() + STATUS_TIMEOUT;
+
+    loop {
+        if let Some(dir) = leases_of_group(&snapshots_dir(), prefix) {
+            return dir;
+        }
+        assert!(std::time::Instant::now() < deadline, "no snapshot appeared");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Returns the lease directory of the snapshot group whose name starts with `prefix`, once it
+/// holds the lease of a snapshot.
+fn leases_of_group(root: &Path, prefix: &str) -> Option<PathBuf> {
+    std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
+        .map(|entry| entry.path().join(".msb-leases"))
+        .find(|leases| std::fs::read_dir(leases).is_ok_and(|mut entries| entries.next().is_some()))
 }
 
 #[tokio::test]
@@ -4054,7 +4092,7 @@ async fn network_snapshot_paths(name: &str) -> Vec<PathBuf> {
 
 /// Returns the message of a failed update with the snapshot it names resolved. The daemon names
 /// it under the unresolved `MSB_HOME`, which goes through the `/tmp` symlink on macOS, while
-/// `Snapshot::path` returns the resolved path.
+/// `Checkpoint::path` returns the resolved path.
 fn resolve_kept_snapshot(message: &str) -> String {
     const KEPT: &str = "; the sandbox was kept as snapshot ";
 
@@ -4084,7 +4122,7 @@ async fn failed_recreate_keeps_the_snapshot_and_names_it() {
         .await
         .unwrap_err();
 
-    let exists = Sandbox::get(name).await.is_ok();
+    let exists = records::get(name).await.is_ok();
     let paths = network_snapshot_paths(name).await;
     let message = resolve_kept_snapshot(status.message());
 
@@ -4295,7 +4333,7 @@ async fn update_network_refuses_a_paused_sandbox() {
     let daemon = TestDaemon::start("update-paused").await;
     let mut client = daemon.client().await;
     start_running_sandbox(&mut client, name).await;
-    let sb = Sandbox::get(name).await.unwrap();
+    let sb = records::get(name).await.unwrap();
     pause(&sb).await.unwrap();
 
     let status = update_network(&mut client, name, allow_policy(true, &["example.org"])).await;
@@ -4383,9 +4421,9 @@ async fn paused_sandbox_with_a_hung_runtime_is_listed_as_unknown_and_not_replace
 async fn start_paused_sandbox(
     client: &mut SandboxManagementServiceClient<Channel>,
     name: &str,
-) -> (SandboxHandle, i32) {
+) -> (SandboxRecord, i32) {
     start_running_sandbox(client, name).await;
-    let sb = Sandbox::get(name).await.unwrap();
+    let sb = records::get(name).await.unwrap();
     pause(&sb).await.unwrap();
 
     (sb, runtime_pid(name).await)
@@ -4425,10 +4463,10 @@ fn code<T: std::fmt::Debug>(result: Result<T, Status>) -> Code {
 /// Returns the id of the process that runs the sandbox, which changes when it's replaced.
 #[cfg(unix)]
 async fn runtime_pid(name: &str) -> i32 {
-    Sandbox::get(name)
+    records::get(name)
         .await
         .unwrap()
-        .local()
+        .local_state()
         .and_then(|local| local.pid)
         .expect("sandbox has no runtime process")
 }
@@ -4437,12 +4475,12 @@ async fn runtime_pid(name: &str) -> i32 {
 const CONTROL_ATTEMPTS: u32 = 5;
 
 /// Pauses the sandbox, see [`send_control`].
-async fn pause(sb: &SandboxHandle) -> MicrosandboxResult<()> {
+async fn pause(sb: &SandboxRecord) -> MicrosandboxResult<()> {
     send_control(|| sb.pause()).await
 }
 
 /// Resumes the sandbox, see [`send_control`].
-async fn resume(sb: &SandboxHandle) -> MicrosandboxResult<()> {
+async fn resume(sb: &SandboxRecord) -> MicrosandboxResult<()> {
     send_control(|| sb.resume()).await
 }
 
@@ -4891,7 +4929,7 @@ async fn upgrade_refuses_a_paused_sandbox() {
     let daemon = TestDaemon::start("upgrade-paused").await;
     let mut client = daemon.client().await;
     start_and_wait(&mut client, old_image_request(name)).await;
-    let sb = Sandbox::get(name).await.unwrap();
+    let sb = records::get(name).await.unwrap();
     pause(&sb).await.unwrap();
 
     let status = upgrade(&mut client, name, UPGRADE_IMAGE).await;
@@ -5085,7 +5123,7 @@ async fn write_guest_certificate(name: &str) {
         generated.cert.pem(),
         generated.signing_key.serialize_pem()
     );
-    let sb = Sandbox::get(name)
+    let sb = records::get(name)
         .await
         .expect("failed to get the sandbox")
         .connect()
@@ -5753,8 +5791,9 @@ async fn remove_with_force(client: &mut SandboxManagementServiceClient<Channel>,
 async fn update_network_adds_the_network_log_route_to_a_sandbox_without_one() {
     let name: &str = &sandbox_name("netlog-update");
     remove_sandbox_and_snapshots(name).await;
-    // Like a sandbox fbkd created before network logging, with a Docker disk but no route.
-    Sandbox::builder(name)
+    // Like a sandbox fbkd created before network logging, with a Docker disk but no route. A
+    // detached sandbox keeps running when its handle is dropped.
+    let _ = Sandbox::builder(name)
         .image(TEST_IMAGE)
         .volume("/var/lib/docker", |m| m.owned_with(|v| v.disk().size(1024)))
         .detached(true)
@@ -5933,7 +5972,7 @@ async fn start_clipboard_sandbox(
         ..start_request(name)
     };
     start_and_wait(client, request).await;
-    let sb = Sandbox::get(name)
+    let sb = records::get(name)
         .await
         .expect("failed to get the sandbox")
         .connect()
@@ -6458,7 +6497,7 @@ async fn runc_create(
         ..start_request(name)
     };
     start_and_wait(&mut client, request).await;
-    let sb = Sandbox::get(name)
+    let sb = records::get(name)
         .await
         .expect("failed to get the sandbox")
         .connect()
