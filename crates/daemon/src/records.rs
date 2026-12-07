@@ -7,7 +7,9 @@
 //! sandbox and starting a stopped one detached. microsandbox's own CLI reads records the same
 //! way, through the configured context.
 
-use microsandbox::sandbox::{SandboxListBuilder, SandboxRecord, SandboxSpec};
+use microsandbox::sandbox::{
+    SandboxInspectedSettings, SandboxListBuilder, SandboxRecord, SandboxSpec,
+};
 use microsandbox::{MicrosandboxError, MicrosandboxResult, Sandbox, configured_context};
 
 /// Returns the record of the sandbox with the name.
@@ -31,7 +33,25 @@ pub async fn list_with(
 /// Reads the stored spec of the sandbox. Since microsandbox 0.8 `Sandbox::config` looks the
 /// config up again instead of returning the one read when the sandbox was connected.
 pub async fn spec(sb: &Sandbox) -> MicrosandboxResult<SandboxSpec> {
-    sb.config().await?.local_spec().cloned().ok_or_else(|| {
-        MicrosandboxError::Custom(format!("sandbox {} has no local config", sb.name()))
-    })
+    match sb.config().await?.settings {
+        SandboxInspectedSettings::Local(spec) => Ok(*spec),
+        SandboxInspectedSettings::Remote(_) => Err(MicrosandboxError::Custom(format!(
+            "sandbox {} has no local config",
+            sb.name()
+        ))),
+    }
+}
+
+/// Reads the stored spec of the sandbox like [`spec`], and logs a warning that says what
+/// `consequence` the failure has when it can't be read.
+pub async fn spec_or_warn(sb: &Sandbox, consequence: &str) -> Option<SandboxSpec> {
+    spec(sb)
+        .await
+        .inspect_err(|err| {
+            tracing::warn!(
+                "can't read the config of sandbox {}, so {consequence}: {err}",
+                sb.name()
+            );
+        })
+        .ok()
 }

@@ -434,8 +434,8 @@ fn snapshot_name(sandbox: &str, change: Change<'_>) -> String {
     )
 }
 
-/// Deletes the snapshot with its group, logging a warning when that fails. A leftover snapshot only takes up
-/// disk space, so it doesn't fail the update.
+/// Deletes the snapshot with its group, logging a warning when that fails. A leftover snapshot
+/// only takes up disk space, so it doesn't fail the update.
 ///
 /// microsandbox refuses to delete a snapshot while another operation reads it, such as a
 /// concurrent snapshot listing, and doesn't wait for that reader. So the delete is tried again
@@ -457,12 +457,19 @@ async fn remove_snapshot(snapshot: &str) {
     }
 }
 
-/// Removes the group that holds the checkpoint at the path, with the checkpoint.
+/// Removes the group that holds the checkpoint at the path, with the checkpoint. Logs a warning
+/// for each part of the group's files microsandbox couldn't clean up after removing it.
 async fn remove_group_of(checkpoint: &str) -> Result<(), MicrosandboxError> {
     let group = Path::new(checkpoint).parent().ok_or_else(|| {
         MicrosandboxError::Custom(format!("snapshot {checkpoint} has no group directory"))
     })?;
-    Snapshot::open(group).await?.remove().await.map(|_| ())
+    let removed = Snapshot::open(group).await?.remove().await?;
+
+    for warning in removed.warnings {
+        tracing::warn!("removed snapshot {checkpoint}, but not all of its files: {warning}");
+    }
+
+    Ok(())
 }
 
 /// Returns whether microsandbox refused to delete a snapshot because another operation uses it.

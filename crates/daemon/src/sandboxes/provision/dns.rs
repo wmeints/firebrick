@@ -217,13 +217,9 @@ pub async fn apply_host(sb: &Sandbox, applied: &Applied) {
         return;
     }
 
-    match records::spec(sb).await {
-        Ok(spec) if follows_host(&spec) => {}
-        Ok(_) => return,
-        Err(err) => {
-            tracing::warn!("can't read the config of sandbox {}: {err}", sb.name());
-            return;
-        }
+    let spec = records::spec_or_warn(sb, "its DNS servers stay as they are").await;
+    if !spec.is_some_and(|spec| follows_host(&spec)) {
+        return;
     }
 
     applied.forget(sb.name());

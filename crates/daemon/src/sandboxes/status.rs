@@ -178,9 +178,9 @@ const LIST_ATTEMPTS: u32 = 5;
 
 /// Returns every sandbox in the microsandbox home, following the list cursor across pages.
 ///
-/// microsandbox reloads each sandbox of a page after reading the page, so a sandbox that
-/// another process removes in between fails the listing with `SandboxNotFound`. The listing
-/// then starts over, up to [`LIST_ATTEMPTS`] times.
+/// microsandbox reconciles each sandbox of a page with its runtime state after reading the
+/// page, so a sandbox that another process removes in between fails the listing with
+/// `SandboxNotFound`. The listing then starts over, up to [`LIST_ATTEMPTS`] times.
 pub async fn list_all() -> Result<Vec<SandboxRecord>, MicrosandboxError> {
     retry_while_not_found(list_pages).await
 }

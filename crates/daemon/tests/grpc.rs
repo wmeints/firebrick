@@ -3839,44 +3839,61 @@ async fn after_update(
     }
 }
 
+/// Returns whether `snapshot` is the name of a snapshot, or of its group, that updating the
+/// network rules of the sandbox or upgrading it made.
+fn is_recreate_snapshot(name: &str, snapshot: &str) -> bool {
+    ["network", "upgrade"]
+        .iter()
+        .any(|kind| snapshot.starts_with(&format!("firebrick-{kind}-{name}-")))
+}
+
 /// Returns the snapshots that updating the sandbox's network rules or upgrading it left behind.
 async fn network_snapshots(name: &str) -> Vec<Checkpoint> {
-    let prefixes = ["network", "upgrade"].map(|kind| format!("firebrick-{kind}-{name}-"));
-    let recreated = |n: &str| prefixes.iter().any(|prefix| n.starts_with(prefix));
-
     Checkpoint::list()
         .await
         .expect("failed to list snapshots")
         .into_iter()
-        .filter(|snapshot| snapshot.name().is_some_and(recreated))
+        .filter(|snapshot| {
+            snapshot
+                .name()
+                .is_some_and(|n| is_recreate_snapshot(name, n))
+        })
         .collect()
 }
 
-/// Returns the names of the snapshots that updating the sandbox's network rules or upgrading it
-/// left behind.
-async fn leftover_snapshots(name: &str) -> Vec<String> {
-    network_snapshots(name)
+/// Returns the snapshot groups that updating the sandbox's network rules or upgrading it left
+/// behind. Each recreate captures into a group of its own, named like its snapshot.
+async fn network_snapshot_groups(name: &str) -> Vec<Snapshot> {
+    Snapshot::list()
         .await
-        .iter()
-        .filter_map(|snapshot| snapshot.name().map(ToString::to_string))
+        .expect("failed to list snapshot groups")
+        .into_iter()
+        .filter(|group| is_recreate_snapshot(name, group.name()))
         .collect()
 }
 
-/// Removes the sandbox like `remove_sandbox`, and the snapshots a failed update of its network
-/// rules kept.
+/// Returns the names of the snapshots and snapshot groups that updating the sandbox's network
+/// rules or upgrading it left behind, so an empty group left after its snapshot counts too.
+async fn leftover_snapshots(name: &str) -> Vec<String> {
+    let snapshots = network_snapshots(name).await;
+    let snapshots = snapshots.iter().filter_map(|snapshot| snapshot.name());
+    let groups = network_snapshot_groups(name).await;
+    let mut names: Vec<String> = snapshots
+        .chain(groups.iter().map(Snapshot::name))
+        .map(ToString::to_string)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Removes the sandbox like `remove_sandbox`, and the snapshot groups a failed update of its
+/// network rules kept, with their snapshots.
 async fn remove_sandbox_and_snapshots(name: &str) {
     remove_sandbox(name).await;
 
-    // Each recreate captures into a group of its own, named like its checkpoint.
-    for snapshot in network_snapshots(name).await {
-        if let Ok(group) = snapshot
-            .path()
-            .map(|path| path.parent().map(Path::to_path_buf))
-            && let Some(group) = group
-            && let Ok(group) = Snapshot::open(group).await
-        {
-            let _ = group.remove().await;
-        }
+    for group in network_snapshot_groups(name).await {
+        let _ = group.remove().await;
     }
 }
 

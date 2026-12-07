@@ -412,19 +412,14 @@ impl Relays {
     /// can't start.
     pub async fn ensure(&self, sb: &Sandbox) {
         let name = sb.name();
+        // Read before the claim, so a request cancelled during the read leaves no claim behind.
+        let Some(spec) = records::spec_or_warn(sb, "its URL relay doesn't start").await else {
+            return;
+        };
+        let network = network::rules_of(&spec);
         let Some(generation) = self.claim(name) else {
             return;
         };
-
-        let spec = match records::spec(sb).await {
-            Ok(spec) => spec,
-            Err(err) => {
-                tracing::warn!("failed to start the URL relay of sandbox {name}: {err}");
-                release(&self.running, name, generation);
-                return;
-            }
-        };
-        let network = network::rules_of(&spec);
 
         let started = sb
             .exec_stream_with("sh", |e| e.args(["-c", RELAY_SCRIPT, RELAY_NAME]))

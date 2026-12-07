@@ -136,7 +136,7 @@ sequenceDiagram
     end
 
     CLI->>D: Attach: AttachStart(name, command, args, size)
-    D->>MS: Sandbox::get(name).connect()
+    D->>MS: records::get(name).connect()
     D->>MS: exec_stream_with(command, args, tty)
     MS->>VM: Start process with a TTY
     D->>MS: Resize TTY to the window size
@@ -203,7 +203,7 @@ sequenceDiagram
         CLI->>CLI: Resolve spec
     end
     CLI->>D: StopSandbox(name)
-    D->>MS: Sandbox::get(name)
+    D->>MS: records::get(name)
     alt Sandbox doesn't exist
         MS-->>D: SandboxNotFound
         D->>D: Close port forwards with that name
@@ -250,7 +250,7 @@ sequenceDiagram
         CLI->>CLI: Resolve spec
     end
     CLI->>D: RemoveSandbox(name, force)
-    D->>MS: Sandbox::get(name)
+    D->>MS: records::get(name)
     alt Sandbox doesn't exist
         MS-->>D: SandboxNotFound
         D->>D: Close port forwards with that name
@@ -944,7 +944,7 @@ sequenceDiagram
         D-->>CLI: INVALID_ARGUMENT
         CLI-->>Dev: Error
     end
-    D->>MS: Sandbox::get(name)
+    D->>MS: records::get(name)
 
     alt Sandbox exists
         opt Sandbox has no firebrick.hostname label
@@ -1104,7 +1104,7 @@ sequenceDiagram
         CLI-->>Dev: Sandbox <name> doesn't exist yet; the port applies when it's created.
     else Sandbox exists
         CLI->>D: ForwardPort(name, 8080 -> 5173)
-        D->>MS: Sandbox::get(name), read firebrick.ports
+        D->>MS: records::get(name), read firebrick.ports
         opt Sandbox runs
             D->>D: Reconcile forwards with the new list
             alt Host port can't be listened on
@@ -1174,7 +1174,7 @@ sequenceDiagram
 
     Dev->>CLI: fbk port ls
     CLI->>D: ListPorts(name)
-    D->>MS: Sandbox::get(name), read firebrick.ports
+    D->>MS: records::get(name), read firebrick.ports
     alt NOT_FOUND
         CLI-->>Dev: sandbox <name> doesn't exist
     else Sandbox runs

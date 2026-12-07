@@ -42,10 +42,10 @@ of `fbk run` is the exception: like `ssh`, the CLI passes it to the terminal
 unchanged, so TUIs keep working.
 
 Listing sandboxes is the one call where a missing sandbox isn't an error of the
-request. microsandbox reloads each sandbox after it reads a page of them, so a
-sandbox that another process removes in between fails the whole listing with
-`SandboxNotFound`. `sandboxes::list_all` then starts the listing over, up to
-five times, before `fbkd` reports the error.
+request. microsandbox reconciles each sandbox with its runtime state after it
+reads a page of them, so a sandbox that another process removes in between fails
+the whole listing with `SandboxNotFound`. `sandboxes::list_all` then starts the
+listing over, up to five times, before `fbkd` reports the error.
 
 The `vm-tests` in `crates/daemon/tests/grpc.rs` run the daemon in-process and
 install a `tracing` subscriber that writes through libtest's output capture, at

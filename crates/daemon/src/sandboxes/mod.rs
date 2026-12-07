@@ -633,9 +633,17 @@ impl SandboxManager {
     /// Opens the stored forwards and starts the URL relay of the sandbox when it runs after an
     /// update of its rules. The relay checks URLs against the new rules.
     async fn reopen_forwards_and_relay(&self, name: &str) {
-        let running = records::get(name)
-            .await
-            .is_ok_and(|sb| sb.status_snapshot() == SandboxStatus::Running);
+        let running = match records::get(name).await {
+            Ok(sb) => sb.status_snapshot() == SandboxStatus::Running,
+            Err(MicrosandboxError::SandboxNotFound(_)) => false,
+            Err(err) => {
+                tracing::warn!(
+                    "can't read the status of sandbox {name}, so its forwards and URL relay \
+                     stay closed: {err}"
+                );
+                false
+            }
+        };
 
         if running {
             self.open_forwards(name, None).await;
@@ -739,13 +747,13 @@ impl SandboxManager {
 
 /// Returns the name of the sandbox with the SSH host name.
 async fn sandbox_name_by_hostname(hostname: &str) -> Result<String, SandboxError> {
-    retry_while_not_found(|| Sandbox::list_with(|opt| opt.label(ssh::HOSTNAME_LABEL, hostname)))
+    retry_while_not_found(|| records::list_with(|opt| opt.label(ssh::HOSTNAME_LABEL, hostname)))
         .await
         .map_err(|err| {
             tracing::error!(error = ?err, "failed to list sandboxes with host name {hostname}");
             SandboxError::internal("failed to list sandboxes")
         })?
-        .sandboxes
+        .0
         .first()
         .map(|handle| handle.name().to_string())
         .ok_or_else(|| SandboxError::not_found("couldn't find a sandbox with that host name"))

@@ -103,15 +103,8 @@ pub(super) fn pending(sb: &SandboxRecord, requested_mib: u32) -> Option<RootDisk
 /// start would compare the requested size with the wrong one. Only logs a warning when that
 /// fails, because the sandbox runs on the right disk anyway.
 pub(super) async fn record(sb: &Sandbox, size_mib: u32) {
-    let spec = match records::spec(sb).await {
-        Ok(spec) => spec,
-        Err(err) => {
-            tracing::warn!(
-                "can't read the root disk size of sandbox {}: {err}",
-                sb.name()
-            );
-            return;
-        }
+    let Some(spec) = records::spec_or_warn(sb, "its root disk size isn't recorded").await else {
+        return;
     };
     if current_mib(&spec).is_none_or(|current| current >= size_mib) {
         return;

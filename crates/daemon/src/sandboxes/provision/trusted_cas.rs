@@ -124,16 +124,9 @@ fn reports(stdout: &str) -> impl Iterator<Item = Report<'_>> {
 /// as root when the sandbox that just booted has a network. A failure logs a warning: the
 /// system bundle still holds the CAs.
 pub async fn apply(sb: &Sandbox) {
-    match records::spec(sb).await {
-        Ok(spec) if has_network(&spec) => {}
-        Ok(_) => return,
-        Err(err) => {
-            tracing::warn!(
-                "can't read the config of sandbox {}, so its CAs stay as they are: {err}",
-                sb.name()
-            );
-            return;
-        }
+    let spec = records::spec_or_warn(sb, "its CAs stay as they are").await;
+    if !spec.is_some_and(|spec| has_network(&spec)) {
+        return;
     }
 
     if let Err(err) = link(sb).await {
