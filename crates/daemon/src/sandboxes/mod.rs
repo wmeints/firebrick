@@ -17,6 +17,7 @@ use crate::guest::clipboard::{self, Clipboards, HostClipboard};
 use crate::guest::netlog::{NetLogs, Record};
 use crate::guest::open::{Opener, Relays};
 use crate::host_config;
+use crate::records;
 use crate::sandboxes::provision::dns;
 use crate::sandboxes::provision::env;
 use crate::sandboxes::provision::git::{self, GitIdentity};
@@ -28,7 +29,7 @@ use crate::sandboxes::provision::trusted_cas;
 use crate::secrets::SecretStore;
 use crate::ssh;
 use firebrick_spec::{MountSpec, NetworkSpec, PortMapping};
-use microsandbox::sandbox::{RootfsSource, SandboxHandle, SandboxSpec, SandboxStatus};
+use microsandbox::sandbox::{RootfsSource, SandboxRecord, SandboxSpec, SandboxStatus};
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
@@ -175,7 +176,7 @@ pub struct SandboxInfo {
 impl SandboxInfo {
     /// Reads the sandbox's config once and reports it with the status. A config that can't be
     /// read leaves out everything it holds, and is logged.
-    fn of(handle: &SandboxHandle, status: Option<SandboxStatus>) -> Self {
+    fn of(handle: &SandboxRecord, status: Option<SandboxStatus>) -> Self {
         let spec = match handle.config() {
             Ok(config) => Some(config.spec),
             Err(err) => {
@@ -380,7 +381,7 @@ impl SandboxManager {
         let _guard = self.lock_sandbox(request.name).await;
         self.check_env_against_secrets(request)?;
 
-        let result = match Sandbox::get(request.name).await {
+        let result = match records::get(request.name).await {
             Ok(existing_sb) => {
                 self.listen_if_routed(&existing_sb).await;
                 start_existing_sandbox(&existing_sb, request, mise_progress(&mut on_progress)).await
@@ -452,7 +453,7 @@ impl SandboxManager {
     }
     /// Listens for the sandbox's network log and clipboard when it has their routes. Sandboxes
     /// created before network logging, or without the clipboard setting, have none.
-    async fn listen_if_routed(&self, sb: &SandboxHandle) {
+    async fn listen_if_routed(&self, sb: &SandboxRecord) {
         let config = match sb.config() {
             Ok(config) => config,
             Err(err) => {
@@ -568,7 +569,7 @@ impl SandboxManager {
     /// Returns the sandbox with the name. Closes its forwards and forgets its URL relay when it
     /// doesn't exist anymore, for example because it was removed without fbkd, so its host
     /// ports are freed.
-    async fn get_or_close_forwards(&self, name: &str) -> Result<SandboxHandle, SandboxError> {
+    async fn get_or_close_forwards(&self, name: &str) -> Result<SandboxRecord, SandboxError> {
         let result = get_sandbox(name).await;
 
         if let Err(SandboxError::NotFound(_)) = result {
@@ -632,7 +633,7 @@ impl SandboxManager {
     /// Opens the stored forwards and starts the URL relay of the sandbox when it runs after an
     /// update of its rules. The relay checks URLs against the new rules.
     async fn reopen_forwards_and_relay(&self, name: &str) {
-        let running = Sandbox::get(name)
+        let running = records::get(name)
             .await
             .is_ok_and(|sb| sb.status_snapshot() == SandboxStatus::Running);
 
@@ -764,7 +765,7 @@ fn image_reference(image: RootfsSource) -> Option<String> {
 /// `on_mise`. Doesn't change a sandbox that is already running or starting, and returns the
 /// requested settings the sandbox doesn't run with.
 async fn start_existing_sandbox(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     request: StartSandbox<'_>,
     on_mise: impl FnMut(MiseUpdate) + Send,
 ) -> Result<Pending, SandboxError> {
@@ -809,7 +810,7 @@ async fn start_existing_sandbox(
 /// Gives the stopped sandbox the requested environment variables and grows its root disk to the
 /// requested size. Returns why its root disk didn't get that size, if it didn't.
 async fn prepare_stopped(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     request: StartSandbox<'_>,
 ) -> Result<Option<RootDiskNotice>, SandboxError> {
     sync_env(sb, request.env).await?;
@@ -818,7 +819,7 @@ async fn prepare_stopped(
 }
 
 /// Returns the requested settings the running sandbox gets when it restarts.
-fn pending_restart(sb: &SandboxHandle, request: StartSandbox<'_>) -> Result<Pending, SandboxError> {
+fn pending_restart(sb: &SandboxRecord, request: StartSandbox<'_>) -> Result<Pending, SandboxError> {
     Ok(Pending {
         env_restart: env_pending_restart(sb, request)?,
         root_disk: root_disk::pending(sb, request.root_disk_mib),
@@ -827,7 +828,7 @@ fn pending_restart(sb: &SandboxHandle, request: StartSandbox<'_>) -> Result<Pend
 
 /// Installs the workspace's mise tools in the started sandbox when it has mise enabled.
 async fn install_tools_of_existing(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     started: &Sandbox,
     on_mise: impl FnMut(MiseUpdate) + Send,
 ) -> Result<(), SandboxError> {
@@ -842,7 +843,7 @@ async fn install_tools_of_existing(
 /// Whether the sandbox got a variable with the name from its spec. A sandbox whose config
 /// can't be read counts as not having it, with a warning: adding the secret to it fails and
 /// reports the sandbox anyway.
-fn sets_variable(sb: &SandboxHandle, name: &str) -> bool {
+fn sets_variable(sb: &SandboxRecord, name: &str) -> bool {
     match sb.config() {
         Ok(config) => env::names_variable(&config.spec, name),
         Err(err) => {
@@ -855,7 +856,7 @@ fn sets_variable(sb: &SandboxHandle, name: &str) -> bool {
 /// Whether the running sandbox has other environment variables than it gets from the request,
 /// see [`wanted_env`].
 fn env_pending_restart(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     request: StartSandbox<'_>,
 ) -> Result<bool, SandboxError> {
     let differs = wanted_env(sb, request.env).and_then(|wanted| env::differs(sb, &wanted));
@@ -872,7 +873,7 @@ fn env_pending_restart(
 /// Gives a stopped sandbox the environment variables it gets from the request from its next
 /// start on, see [`wanted_env`].
 async fn sync_env(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     requested: Option<&BTreeMap<String, String>>,
 ) -> Result<(), SandboxError> {
     let synced = async { env::sync(sb, &wanted_env(sb, requested)?).await }.await;
@@ -890,7 +891,7 @@ async fn sync_env(
 /// requested ones, or the stored ones when the request has none, with the variables that let
 /// its clients trust the CAs beyond the image's when the sandbox has a network.
 fn wanted_env(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     requested: Option<&BTreeMap<String, String>>,
 ) -> Result<BTreeMap<String, String>, MicrosandboxError> {
     let spec = sb.config()?.spec;
@@ -903,7 +904,7 @@ fn wanted_env(
 }
 
 /// Whether the sandbox installs its workspace's mise tools on start.
-fn mise_enabled(sb: &SandboxHandle) -> bool {
+fn mise_enabled(sb: &SandboxRecord) -> bool {
     sb.config()
         .is_ok_and(|config| mise::is_enabled(&config.spec.labels))
 }
@@ -943,7 +944,7 @@ async fn install_mise_tools(
 /// Gives the sandbox a host name based on its workspace, logging a warning when that fails.
 /// Fails when the host names other sandboxes use can't be listed.
 async fn assign_hostname(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     request: StartSandbox<'_>,
 ) -> Result<(), SandboxError> {
     let workspace = match request.workspace {
@@ -967,7 +968,7 @@ async fn assign_hostname(
 
 /// Connects to the running sandbox.
 async fn connect(name: &str) -> Result<Sandbox, MicrosandboxError> {
-    Sandbox::get(name).await?.connect().await
+    records::get(name).await?.connect().await
 }
 
 /// Returns the SSH host names that sandboxes already use.
@@ -998,7 +999,7 @@ pub async fn sync_ssh_config() {
 }
 
 /// Returns the sandbox as the host's config files list it, or `None` when it has no host name.
-fn ssh_host(handle: &SandboxHandle) -> Option<host_config::Host> {
+fn ssh_host(handle: &SandboxRecord) -> Option<host_config::Host> {
     Some(host_config::Host {
         hostname: ssh::hostname_of(handle)?,
         sandbox: handle.name().to_string(),

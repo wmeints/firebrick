@@ -16,7 +16,8 @@
 //! asks the system's DNS client for every query.
 
 use super::{ExitError, check_exit};
-use microsandbox::sandbox::{SandboxHandle, SandboxSpec, SandboxStatus};
+use crate::records;
+use microsandbox::sandbox::{SandboxRecord, SandboxSpec, SandboxStatus};
 use microsandbox::{MicrosandboxError, Sandbox};
 use microsandbox_network::policy::{Action, Destination, Direction, PortRange, Protocol, Rule};
 use std::collections::{HashMap, HashSet};
@@ -212,8 +213,17 @@ impl Applied {
 /// them, logging a warning when that fails. Leaves the sandbox alone when the host's servers
 /// can't be read, and does nothing on Windows hosts.
 pub async fn apply_host(sb: &Sandbox, applied: &Applied) {
-    if cfg!(windows) || !follows_host(&sb.config().spec) {
+    if cfg!(windows) {
         return;
+    }
+
+    match records::spec(sb).await {
+        Ok(spec) if follows_host(&spec) => {}
+        Ok(_) => return,
+        Err(err) => {
+            tracing::warn!("can't read the config of sandbox {}: {err}", sb.name());
+            return;
+        }
     }
 
     applied.forget(sb.name());
@@ -309,7 +319,7 @@ async fn apply_to_running<G>(
         }
     };
 
-    let running: Vec<SandboxHandle> = sandboxes.into_iter().filter(follows_and_runs).collect();
+    let running: Vec<SandboxRecord> = sandboxes.into_iter().filter(follows_and_runs).collect();
     applied.retain(&running.iter().map(|sb| sb.name().to_string()).collect());
 
     for handle in running {
@@ -334,7 +344,7 @@ async fn apply_to_running<G>(
 
 /// Whether the sandbox runs and follows the host's DNS servers. Logs a warning when its config
 /// can't be read.
-fn follows_and_runs(handle: &SandboxHandle) -> bool {
+fn follows_and_runs(handle: &SandboxRecord) -> bool {
     if handle.status_snapshot() != SandboxStatus::Running {
         return false;
     }

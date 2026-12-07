@@ -15,6 +15,7 @@
 
 use crate::forward::{CALLBACK_IDLE_TIMEOUT, CallbackForwards, Forwards, SshConnector};
 use crate::guest::rate_limit::RateLimit;
+use crate::records;
 use crate::sandboxes::provision::network;
 use firebrick_spec::NetworkSpec;
 use firebrick_utils::strip_control;
@@ -415,12 +416,29 @@ impl Relays {
             return;
         };
 
+        let spec = match records::spec(sb).await {
+            Ok(spec) => spec,
+            Err(err) => {
+                tracing::warn!("failed to start the URL relay of sandbox {name}: {err}");
+                release(&self.running, name, generation);
+                return;
+            }
+        };
+        let network = network::rules_of(&spec);
+
         let started = sb
             .exec_stream_with("sh", |e| e.args(["-c", RELAY_SCRIPT, RELAY_NAME]))
             .await;
 
         match started {
-            Ok(handle) => self.spawn(sb, handle, generation),
+            Ok(handle) => {
+                let entry = RelayEntry {
+                    running: self.running.clone(),
+                    name: name.to_string(),
+                    generation,
+                };
+                self.spawn(handle, entry, network);
+            }
             Err(err) => {
                 tracing::warn!("failed to start the URL relay of sandbox {name}: {err}");
                 release(&self.running, name, generation);
@@ -429,22 +447,17 @@ impl Relays {
     }
 
     /// Handles the output of the sandbox's started relay in a task, with callback forwards
-    /// through the sandbox's SSH server and the egress rules the sandbox has now.
-    fn spawn(&self, sb: &Sandbox, handle: ExecHandle, generation: u64) {
-        let name = sb.name();
-        let entry = RelayEntry {
-            running: self.running.clone(),
-            name: name.to_string(),
-            generation,
-        };
-        let network = network::rules_of(&sb.config().spec);
+    /// through the sandbox's SSH server and the egress rules `network` the sandbox has now.
+    fn spawn(&self, handle: ExecHandle, entry: RelayEntry, network: NetworkSpec) {
+        let name = entry.name.clone();
+        let generation = entry.generation;
         let connector = Arc::new(SshConnector::default());
         let configured = Arc::clone(&self.configured);
-        let forwards = CallbackForwards::new(name, connector, configured, CALLBACK_IDLE_TIMEOUT);
-        let output = RelayOutput::new(name, network, self.opener.clone(), forwards);
+        let forwards = CallbackForwards::new(&name, connector, configured, CALLBACK_IDLE_TIMEOUT);
+        let output = RelayOutput::new(&name, network, self.opener.clone(), forwards);
         let task = tokio::spawn(run_relay(handle, entry, output));
 
-        self.track(name, generation, task.abort_handle());
+        self.track(&name, generation, task.abort_handle());
     }
 
     /// Forgets the relay of the sandbox, so the next [`Relays::ensure`] starts a new one, and

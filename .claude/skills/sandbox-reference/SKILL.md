@@ -30,7 +30,7 @@ paths above.
 | ------------------------------- | ------------------------------------------------------------- |
 | `Sandbox` (get, list, remove)   | `$M/sandbox/mod.rs`                                           |
 | Create-time settings            | `$M/sandbox/builder.rs` (`SandboxBuilder`)                    |
-| Start, stop, status of a handle | `$M/sandbox/handle.rs` (`SandboxHandle`)                      |
+| Start, stop, status of a record | `$M/sandbox/handle.rs` (`SandboxRecord`)                      |
 | Change an existing sandbox      | `$M/sandbox/modify.rs`                                        |
 | Exec and PTY sessions           | `$M/sandbox/exec/`, `exec_stream_with` in `$M/sandbox/mod.rs` |
 | SSH server                      | `$M/sandbox/ssh.rs`                                           |
@@ -47,9 +47,9 @@ paths above.
 All calls live in `crates/daemon/src`. Reuse these before adding new ones:
 
 - `sandboxes/` - `Sandbox::builder(..).image().cpus().memory().label()
-  .volume()` and `.init(..)` to create, `Sandbox::get`, `Sandbox::list_with`
-  (paged, filtered by label), `connect_or_start_detached`, `stop`, `remove`,
-  `status_snapshot`, and `modify().label(..)`.
+  .volume()` and `.init(..)` to create, `records::get` and `records::list_with`
+  (paged, filtered by label) for `SandboxRecord`s, `connect_or_start_detached`,
+  `stop`, `remove`, `status_snapshot`, and `modify().label(..)`.
 - `sandboxes/provision/network.rs` - `NetworkPolicy::builder()` from the
   `microsandbox-network` crate (`microsandbox` doesn't re-export the rule
   builder or `Destination`), and `builder.network(|n| n.policy(..).tls(|t|
@@ -70,11 +70,31 @@ All calls live in `crates/daemon/src`. Reuse these before adding new ones:
 
 ## Known behavior
 
-Verified against microsandbox 0.7.11. Items about the guest agent or the
-embedded runtime, such as the exec `PATH`, `/run`, vsock, devpts and the TTY
-exit race, were verified on 0.7.8 by running VMs and only checked against the
-0.7.11 host source. Recheck an item in the source before you build on it when
-`Cargo.lock` has a newer version.
+Verified against microsandbox 0.7.11, with the names of 0.8.4 (see **SDK 0.8**).
+Items about the guest agent or the embedded runtime, such as the exec `PATH`,
+`/run`, vsock, devpts and the TTY exit race, were verified on 0.7.8 by running
+VMs and only checked against the 0.7.11 host source. Recheck an item in the
+source before you build on it when `Cargo.lock` has a newer version.
+
+**SDK 0.8**
+
+- `SandboxHandle` is now `SandboxRecord`, and `Snapshot` (one capture) is now
+  `Checkpoint`; `Snapshot` is the history of captures of a sandbox. A forced
+  `remove(true)` of a capture is `Checkpoint::destroy(true)`.
+- `Sandbox::get` and `Sandbox::list_with` return `Sandbox` resources, not
+  records. Their first guest operation (exec, fs, SSH, `ensure_running`)
+  connects to a running sandbox and starts a stopped one **attached** to the
+  calling process (`prepare_runtime` in `$M/sandbox/readiness.rs`), and their
+  `config()` and `status()` look the sandbox up again on every call.
+  `firebrick-daemon` reads records through `configured_context().sandbox_ops()`
+  in its `records` module instead (ADR 0071), like microsandbox's own CLI.
+- `Sandbox::config()` is async and returns a `SandboxConfigInspection`; use
+  `local_spec()` for the `SandboxSpec`. `records::spec` wraps that.
+- `Sandbox` is `#[must_use]`: dropping the owner of an attached run stops the VM
+  through its watchdog pipe. A detached create or start disarms that
+  (`finish_detached_creation`), so dropping its `Sandbox` keeps the VM running.
+- `Sandbox::remove(name)` is an associated function; the record's `remove()`
+  removes a stopped sandbox.
 
 **Lifecycle**
 
@@ -82,23 +102,23 @@ exit race, were verified on 0.7.8 by running VMs and only checked against the
   `MicrosandboxError::SandboxStillRunning`. `connect_or_start_detached()`
   connects to a running sandbox, waits for a starting one, starts a stopped one,
   absorbs that race, and rejects draining and paused sandboxes.
-- `SandboxHandle::pause()` suspends a running VM without a snapshot and its
+- `SandboxRecord::pause()` suspends a running VM without a snapshot and its
   status becomes `Paused`; `resume()` continues the same processes
   (`$M/sandbox/pause.rs`). firebrick never pauses sandboxes itself, but `msb`
   can, so code that stops or recreates a sandbox has to expect `Paused`.
-- The database never stores `Paused`. `Sandbox::get` and `Sandbox::list_with`
-  ask the runtime of a `Running` sandbox for its pause state with a 250 ms
-  timeout and report `Running` when it doesn't answer (`projected_status` in
+- The database never stores `Paused`. Looking up and listing records ask the
+  runtime of a `Running` sandbox for its pause state with a 250 ms timeout and
+  report `Running` when it doesn't answer (`projected_status` in
   `$M/sandbox/pause.rs`), so `status_snapshot()` can't be trusted to tell a
-  paused sandbox apart on a busy host. `SandboxHandle::pause_state()` asks
+  paused sandbox apart on a busy host. `SandboxRecord::pause_state()` asks
   without a timeout; `current_status` in `sandboxes/status.rs` uses it.
 - A failed request to a runtime's control endpoint closes microsandbox's shared
   session to it, and the next caller on that session fails with `ClientError {
   kind: Closed, delivery: NotSent }`. Only the request after that opens a new
   session, so retry such an error.
-- `Sandbox::list_with` rejects an empty cursor. Only call `.cursor(..)` with the
-  cursor of the previous page.
-- `Sandbox::list_with` reads a page of rows and then reloads each sandbox
+- Listing rejects an empty cursor. Only call `.cursor(..)` with the cursor of
+  the previous page.
+- Listing reads a page of rows and then reloads each sandbox
   (`$M/backend/local/sandbox/mod.rs`, `list_sandbox_handle_state`). When another
   process removes a sandbox in between, the whole listing fails with
   `SandboxNotFound`. `sandboxes::list_all` starts the listing over in that case.
@@ -136,7 +156,7 @@ exit race, were verified on 0.7.8 by running VMs and only checked against the
   for `fbk upgrade` by creating and removing a probe sandbox (ADR 0041).
 - A sandbox's config stores the manifest digest of the image it was created from
   as `manifest_digest`, also after a create from a snapshot, but the field is
-  `pub(crate)`. Read it from `SandboxHandle::config_json()`.
+  `pub(crate)`. Read it from `SandboxRecord::config_json()`.
   `config().spec.image` is `RootfsSource::Oci` with the reference as created; a
   create from a snapshot sets it to the snapshot's reference.
 
@@ -215,7 +235,7 @@ exit race, were verified on 0.7.8 by running VMs and only checked against the
   stores it in both the saved and the active config, without restarting the VM.
   Only a running sandbox without an active config snapshot still needs
   `.restart()`. With `.next_start()` it's stored right away and visible through
-  `Sandbox::get(..) .config()`, without restarting the VM; `fbkd` stores
+  `records::get(..)` and `.config()`, without restarting the VM; `fbkd` stores
   `firebrick.ports` this way.
 - Published ports (`SandboxBuilder::port`) target the guest's interface IP, not
   its loopback, so `fbkd` forwards ports through SSH `direct-tcpip` instead (ADR
@@ -224,14 +244,23 @@ exit race, were verified on 0.7.8 by running VMs and only checked against the
 
 **Snapshots**
 
-- `Snapshot::builder(name).from_sandbox(sb).create()` takes a disk snapshot: the
-  root disk's writable layer and the sandbox-owned volumes, such as the Docker
-  disk. Stop the sandbox first. `.full()` also captures memory and devices;
-  firebrick doesn't use it.
+- A snapshot group is bound to the sandbox instance it first captured. A sandbox
+  recreated under the same name is a new instance, so
+  `Checkpoint::builder(..).from_sandbox(name)`, which files the capture in a
+  group named after the sandbox, fails the second time with
+  `InvalidConfig("snapshot group is bound to another sandbox instance ..")`.
+  `SandboxRecord::snapshot_with(group, |c| c.initial_checkpoint(name))` captures
+  into a new group instead, and `Snapshot::open(group_dir).remove()` removes the
+  group with its checkpoints. `fbkd` uses one group per recreate. Verified on
+  0.8.4.
+- `Checkpoint::builder(name).from_sandbox(sb).create()` takes a disk snapshot:
+  the root disk's writable layer and the sandbox-owned volumes, such as the
+  Docker disk. Stop the sandbox first. `.full()` also captures memory and
+  devices; firebrick doesn't use it.
 - The snapshot is filed in a group named after the source sandbox. A bare name
-  selects a group head, not the snapshot, so `Snapshot::open`,
-  `Snapshot::remove` and `override_snapshot` with the snapshot's own name fail
-  with `SnapshotNotFound`. Use the path from `Snapshot::path()`.
+  selects a group head, not the snapshot, so `Checkpoint::open`,
+  `Checkpoint::remove_by_reference` and `override_snapshot` with the snapshot's
+  own name fail with `SnapshotNotFound`. Use the path from `Checkpoint::path()`.
 - `SandboxBuilder::override_snapshot(snapshot)` (public, `#[doc(hidden)]`) takes
   the root filesystem from the snapshot and keeps every other builder setting:
   labels, init, workdir, mounts, resources, secrets and network. The snapshot's
@@ -251,12 +280,16 @@ exit race, were verified on 0.7.8 by running VMs and only checked against the
 - `RestoreBuilder` also restores a snapshot, but has no setters for init,
   labels, env, workdir or secrets.
 - `Sandbox::remove()` doesn't remove the sandbox's snapshots.
-- `Snapshot::remove` takes an exclusive `flock` on the snapshot's entry in
-  `<group>/.msb-leases/` and fails right away with
+- `Checkpoint::remove_by_reference` takes an exclusive `flock` on the snapshot's
+  entry in `<group>/.msb-leases/` and fails right away with
   `MicrosandboxError::Custom("snapshot is in use by an active operation: ..")`
   while any reader holds it, such as a listing or a create from the snapshot in
-  another task or process (`$M/backend/local/snapshot/store.rs`). It never
-  waits, so `remove_snapshot` in `sandboxes/recreate.rs` tries again.
+  another task or process (`$M/context/local/snapshot/store.rs`). Removing a
+  whole group with `Snapshot::remove` reports a reader of one of its checkpoints
+  as `MicrosandboxError::SnapshotIntegrity("checkpoint is in use by an active
+  reader: ..")` instead (`group/remove_history.rs`). Neither waits, so
+  `remove_snapshot` in `sandboxes/recreate.rs` tries again on both. Verified on
+  0.8.4.
 
 **Secrets**
 
@@ -391,16 +424,18 @@ exit race, were verified on 0.7.8 by running VMs and only checked against the
 
 **Host state**
 
-- State lives in `$MSB_HOME`: `bin/msb`, `db/msb.db`, `config.json`, `tls/` (the
-  interception CA) and `sandboxes/<name>/logs/`. microsandbox falls back to
-  `~/.microsandbox`, but `fbkd` sets `MSB_HOME` to firebrick's own home,
+- State lives in `$MSB_HOME`: `bin/msb`, `db/msb.db`, `config.json`,
+  `sandbox-tls/<id>/` (since 0.8 each sandbox's own interception CA, created
+  with the sandbox; on Windows possibly in a store in the user's profile; 0.7
+  shared one CA in `tls/`) and `sandboxes/<name>/logs/`. microsandbox falls back
+  to `~/.microsandbox`, but `fbkd` sets `MSB_HOME` to firebrick's own home,
   `$XDG_STATE_HOME/firebrick/msb` (`~/.local/state/firebrick/msb`), when it's
   unset or empty (ADR 0023). Sandboxes from firebrick 0.3.0 and earlier stay in
   `~/.microsandbox`.
 - `LocalBackend::builder().home(..)` with `set_default_backend` only moves the
   home of the SDK process. The `msb` VM processes it spawns only inherit the
-  environment and resolve paths such as the TLS interception CA (`tls/`) from
-  `MSB_HOME`, so changing the home means setting `MSB_HOME`.
+  environment and resolve paths such as the TLS interception CA from `MSB_HOME`,
+  so changing the home means setting `MSB_HOME`.
 - Unix sockets live under `MSB_HOME`, and their paths can't be longer than 108
   bytes, so an isolated `MSB_HOME` needs a short path under `/tmp`. The session
   scratchpad is too long.

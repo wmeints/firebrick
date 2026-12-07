@@ -7,7 +7,7 @@
 
 use firebrick_spec::NetworkRule;
 use microsandbox::MicrosandboxResult;
-use microsandbox::sandbox::{SandboxBuilder, SandboxHandle};
+use microsandbox::sandbox::{SandboxBuilder, SandboxRecord};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
@@ -359,7 +359,7 @@ pub fn add_to_builder(builder: SandboxBuilder, secrets: &[Secret]) -> SandboxBui
 
 /// Adds or replaces a secret in an existing sandbox. A running sandbox picks it up the next
 /// time it starts.
-pub async fn add_to_sandbox(handle: &SandboxHandle, secret: &Secret) -> MicrosandboxResult<()> {
+pub async fn add_to_sandbox(handle: &SandboxRecord, secret: &Secret) -> MicrosandboxResult<()> {
     handle
         .modify()
         .secret(|s| {
@@ -375,7 +375,7 @@ pub async fn add_to_sandbox(handle: &SandboxHandle, secret: &Secret) -> Microsan
 
 /// Removes a secret from an existing sandbox. A running sandbox keeps the secret until it
 /// restarts. Removing a secret the sandbox doesn't have does nothing.
-pub async fn remove_from_sandbox(handle: &SandboxHandle, name: &str) -> MicrosandboxResult<()> {
+pub async fn remove_from_sandbox(handle: &SandboxRecord, name: &str) -> MicrosandboxResult<()> {
     handle
         .modify()
         .remove_secret(name)

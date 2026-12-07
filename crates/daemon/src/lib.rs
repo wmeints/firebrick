@@ -8,6 +8,7 @@ pub mod certificate;
 pub mod forward;
 pub mod guest;
 mod host_config;
+pub mod records;
 pub mod runtime;
 pub mod sandboxes;
 pub mod secrets;

@@ -1,7 +1,6 @@
 //! Reaches guest ports through `direct-tcpip` channels of the sandboxes' SSH servers.
 
 use async_trait::async_trait;
-use microsandbox::Sandbox;
 use russh::client::{self, Handle};
 use russh::keys::{Algorithm, PrivateKey, PrivateKeyWithHashAlg, PublicKeyBase64};
 use std::collections::HashMap;
@@ -100,7 +99,7 @@ async fn open_session(sandbox: &str) -> anyhow::Result<Handle<SshClient>> {
 /// Serves the sandbox's SSH server on one end of an in-memory pipe, accepting `client_key`, and
 /// returns the other end.
 async fn serve_ssh(sandbox: &str, client_key: &PrivateKey) -> anyhow::Result<DuplexStream> {
-    let sb = Sandbox::get(sandbox).await?.connect().await?;
+    let sb = crate::records::get(sandbox).await?.connect().await?;
     let host_key = PrivateKey::random(&mut russh::keys::key::safe_rng(), Algorithm::Ed25519)?;
     let authorized_key = client_key.public_key().public_key_base64();
 

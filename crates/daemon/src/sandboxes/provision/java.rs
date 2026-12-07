@@ -5,6 +5,7 @@
 //! doesn't belong to a JDK, so it also covers JDKs installed after the sandbox started.
 
 use super::{BUNDLE_PATH, ExitError, check_exit, has_network};
+use crate::records;
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -112,7 +113,7 @@ fn with_trust_store(own: Option<String>) -> String {
 /// returns the reason, so the caller can show it: the sandbox is still usable without the
 /// store, but Java trusts neither the host's roots nor the interception CA.
 pub async fn apply(sb: &Sandbox) -> Result<(), BuildError> {
-    if !has_network(&sb.config().spec) {
+    if !has_network(&records::spec(sb).await?) {
         return Ok(());
     }
 

@@ -7,7 +7,7 @@ use super::status::{get_sandbox, list_all_sandboxes};
 use super::{NewSecret, SandboxManager, StartSandbox, sets_variable};
 use crate::secrets::{self, Secret};
 use crate::ssh;
-use microsandbox::sandbox::SandboxHandle;
+use microsandbox::sandbox::SandboxRecord;
 use std::collections::HashSet;
 use std::fmt;
 
@@ -129,7 +129,7 @@ impl SandboxManager {
     /// change failed for.
     async fn update_scope(
         &self,
-        scoped_handle: Option<&SandboxHandle>,
+        scoped_handle: Option<&SandboxRecord>,
         name: &str,
         change: SecretChange<'_>,
     ) -> Result<Vec<String>, SandboxError> {
@@ -143,7 +143,7 @@ impl SandboxManager {
     /// sandbox, or every firebrick sandbox without its own secret with the name.
     async fn check_secret_against_env(
         &self,
-        scoped_handle: Option<&SandboxHandle>,
+        scoped_handle: Option<&SandboxRecord>,
         name: &str,
     ) -> Result<(), SandboxError> {
         let conflicting = match scoped_handle {
@@ -166,7 +166,7 @@ impl SandboxManager {
     }
     /// Returns the firebrick sandboxes a global secret with the name goes to: the ones without
     /// a sandbox-scoped secret with that name.
-    async fn unscoped_sandboxes(&self, name: &str) -> Result<Vec<SandboxHandle>, SandboxError> {
+    async fn unscoped_sandboxes(&self, name: &str) -> Result<Vec<SandboxRecord>, SandboxError> {
         let overridden = self.overriding_sandboxes(name)?;
 
         Ok(list_all_sandboxes()
@@ -250,7 +250,7 @@ fn removal<'a>(stored: &'a [Secret], name: &'a str, sandbox: Option<&str>) -> Se
 
 /// Returns the sandbox a sandbox-scoped secret belongs to, or `None` for a global secret.
 /// Fails with an error that names the sandbox when it doesn't exist.
-async fn scoped_sandbox(sandbox: Option<&str>) -> Result<Option<SandboxHandle>, SandboxError> {
+async fn scoped_sandbox(sandbox: Option<&str>) -> Result<Option<SandboxRecord>, SandboxError> {
     let Some(name) = sandbox else {
         return Ok(None);
     };
@@ -298,7 +298,7 @@ async fn update_firebrick_sandboxes(
 }
 
 /// Applies a secret change to one sandbox. Returns its name when the change failed.
-async fn apply_to_sandbox(handle: &SandboxHandle, change: &SecretChange<'_>) -> Vec<String> {
+async fn apply_to_sandbox(handle: &SandboxRecord, change: &SecretChange<'_>) -> Vec<String> {
     let result = match change {
         SecretChange::Add(secret) => secrets::add_to_sandbox(handle, secret).await,
         SecretChange::Remove(name) => secrets::remove_from_sandbox(handle, name).await,

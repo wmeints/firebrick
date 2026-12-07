@@ -6,10 +6,10 @@ use super::error::SandboxError;
 use super::status::{get_sandbox, list_all_sandboxes};
 use crate::forward::{self, ForwardReport};
 use crate::guest::listeners::{self, Reading};
+use crate::records;
 use firebrick_spec::{PortMapping, with_port};
 use firebrick_utils::strip_control;
-use microsandbox::Sandbox;
-use microsandbox::sandbox::{SandboxHandle, SandboxStatus};
+use microsandbox::sandbox::{SandboxRecord, SandboxStatus};
 
 impl SandboxManager {
     /// Opens the forwards of the sandboxes that are running, from their stored ports. Used
@@ -39,7 +39,7 @@ impl SandboxManager {
         ports: Option<&[PortMapping]>,
     ) -> ForwardReport {
         let _ports = self.ports_lock.lock().await;
-        let ports = match (ports, Sandbox::get(name).await) {
+        let ports = match (ports, records::get(name).await) {
             (Some(ports), Ok(sb)) => {
                 store_ports(&sb, ports).await;
                 ports.to_vec()
@@ -120,7 +120,7 @@ impl SandboxManager {
     /// the ports can't be stored, reopens the stored forwards and fails.
     async fn change_ports(
         &self,
-        sb: &SandboxHandle,
+        sb: &SandboxRecord,
         change: &PortsChange,
     ) -> Result<bool, SandboxError> {
         let running = sb.status_snapshot() == SandboxStatus::Running;
@@ -167,7 +167,7 @@ pub struct PortsListing {
 /// Reads the listeners of the running sandbox, or returns why that failed. Parts of the reason
 /// can come from the guest, so its control characters are removed. Logs a warning when the
 /// reading fails or is truncated.
-async fn read_listeners(sb: &SandboxHandle) -> Result<Reading, String> {
+async fn read_listeners(sb: &SandboxRecord) -> Result<Reading, String> {
     let name = sb.name();
     let result = match sb.connect().await {
         Ok(connected) => listeners::read(&connected).await,
@@ -208,7 +208,7 @@ impl PortsChange {
 }
 
 /// Returns the ports stored with the sandbox.
-fn stored_ports(sb: &SandboxHandle) -> Vec<PortMapping> {
+fn stored_ports(sb: &SandboxRecord) -> Vec<PortMapping> {
     sb.config()
         .ok()
         .and_then(|config| config.spec.labels.get(forward::PORTS_LABEL).cloned())
@@ -217,7 +217,7 @@ fn stored_ports(sb: &SandboxHandle) -> Vec<PortMapping> {
 }
 
 /// Stores the ports with the sandbox like [`save_ports`], logging a warning when that fails.
-async fn store_ports(sb: &SandboxHandle, ports: &[PortMapping]) {
+async fn store_ports(sb: &SandboxRecord, ports: &[PortMapping]) {
     if let Err(err) = save_ports(sb, ports).await {
         tracing::warn!("{err}");
     }
@@ -225,7 +225,7 @@ async fn store_ports(sb: &SandboxHandle, ports: &[PortMapping]) {
 
 /// Stores the ports with the sandbox when they differ from the stored ones. The label doesn't
 /// affect the running VM, so it's applied on the next start rather than restarting the sandbox.
-async fn save_ports(sb: &SandboxHandle, ports: &[PortMapping]) -> Result<(), SandboxError> {
+async fn save_ports(sb: &SandboxRecord, ports: &[PortMapping]) -> Result<(), SandboxError> {
     if stored_ports(sb) == ports {
         return Ok(());
     }

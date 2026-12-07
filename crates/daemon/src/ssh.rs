@@ -9,7 +9,7 @@
 //! shell a script that starts the session user's login shell with `SHELL` set, as sshd does.
 
 use anyhow::{Context, Result};
-use microsandbox::sandbox::{SandboxBuilder, SandboxHandle};
+use microsandbox::sandbox::{SandboxBuilder, SandboxRecord};
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::{Algorithm, PrivateKey};
 use std::collections::HashSet;
@@ -105,7 +105,7 @@ fn load_or_create_key(path: &Path) -> Result<PrivateKey> {
 }
 
 /// Returns the SSH host name stored on a sandbox, if it has one.
-pub fn hostname_of(handle: &SandboxHandle) -> Option<String> {
+pub fn hostname_of(handle: &SandboxRecord) -> Option<String> {
     handle
         .config()
         .ok()?

@@ -14,6 +14,7 @@ use super::{
     sync_ssh_config,
 };
 use crate::guest::clipboard;
+use crate::records;
 use crate::sandboxes::provision::java;
 use crate::sandboxes::provision::mise::{self};
 use crate::sandboxes::provision::network;
@@ -21,9 +22,10 @@ use crate::sandboxes::provision::pull::{self, PullUpdate};
 use crate::sandboxes::provision::trusted_cas;
 use crate::secrets::{self, Secret};
 use firebrick_spec::{DEFAULT_ROOT_DISK_MIB, NetworkSpec};
-use microsandbox::sandbox::{PullPolicy, SandboxBuilder, SandboxHandle};
+use microsandbox::sandbox::{PullPolicy, SandboxBuilder, SandboxRecord};
 use microsandbox::snapshot::Snapshot;
 use microsandbox::{MicrosandboxError, Sandbox};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::{Instant, sleep};
 
@@ -116,7 +118,7 @@ impl SandboxManager {
     /// Recreates the sandbox from the pulled image with the egress rules.
     async fn recreate_from_image(
         &self,
-        sb: &SandboxHandle,
+        sb: &SandboxRecord,
         network: &NetworkSpec,
         image: &str,
     ) -> Result<(), SandboxError> {
@@ -163,7 +165,7 @@ impl SandboxManager {
     /// it failed.
     async fn recreate_and_reopen(
         &self,
-        sb: &SandboxHandle,
+        sb: &SandboxRecord,
         recreation: &Recreation<'_>,
     ) -> Result<(), SandboxError> {
         let name = sb.name();
@@ -187,7 +189,7 @@ impl SandboxManager {
     /// in.
     async fn replace(
         &self,
-        sb: &SandboxHandle,
+        sb: &SandboxRecord,
         recreation: &Recreation<'_>,
     ) -> Result<(), SandboxError> {
         let name = sb.name();
@@ -340,18 +342,20 @@ struct Recreation<'a> {
 
 /// Takes a disk snapshot of the stopped sandbox, then removes the sandbox. Returns the path of
 /// the snapshot. When the sandbox can't be removed, the snapshot is deleted again.
+///
+/// The snapshot is the only checkpoint of a new group of the same name. microsandbox binds a
+/// group to the sandbox instance it captured, so the recreated sandbox, a new instance with the
+/// same name, couldn't add to a group shared between recreates.
 async fn snapshot_and_remove(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     change: Change<'_>,
 ) -> Result<String, MicrosandboxError> {
-    let name = sb.name();
-    let snapshot = Snapshot::builder(snapshot_name(name, change))
-        .from_sandbox(name)
-        .create()
+    let group = snapshot_name(sb.name(), change);
+    let created = sb
+        .snapshot_with(&group, |capture| capture.initial_checkpoint(&group))
         .await?;
-    // microsandbox files the snapshot under a group named after the sandbox, where its bare
-    // name doesn't select it, so the path refers to it.
-    let path = snapshot.path()?.to_string_lossy().into_owned();
+    // A bare name selects a group head, not the checkpoint, so the path refers to it.
+    let path = created.checkpoint.path()?.to_string_lossy().into_owned();
 
     if let Err(err) = sb.remove().await {
         remove_snapshot(&path).await;
@@ -364,7 +368,7 @@ async fn snapshot_and_remove(
 /// Logs why the sandbox couldn't be snapshotted and removed, starts it again when it was live
 /// so it ends in the state it was in, and returns the error the client sees.
 async fn snapshot_failed(
-    sb: &SandboxHandle,
+    sb: &SandboxRecord,
     was_live: bool,
     change: Change<'_>,
     err: &MicrosandboxError,
@@ -389,7 +393,7 @@ async fn snapshot_failed(
 /// Stops a sandbox that was recreated while it was stopped. By then the change is done, so the
 /// error says so.
 async fn stop_recreated(name: &str, change: Change<'_>) -> Result<(), SandboxError> {
-    let result = match Sandbox::get(name).await {
+    let result = match records::get(name).await {
         Ok(sb) => stop_or_kill(&sb, STOP_TIMEOUT).await,
         Err(err) => Err(err),
     };
@@ -430,7 +434,7 @@ fn snapshot_name(sandbox: &str, change: Change<'_>) -> String {
     )
 }
 
-/// Deletes the snapshot, logging a warning when that fails. A leftover snapshot only takes up
+/// Deletes the snapshot with its group, logging a warning when that fails. A leftover snapshot only takes up
 /// disk space, so it doesn't fail the update.
 ///
 /// microsandbox refuses to delete a snapshot while another operation reads it, such as a
@@ -440,7 +444,7 @@ async fn remove_snapshot(snapshot: &str) {
     let deadline = Instant::now() + SNAPSHOT_IN_USE_TIMEOUT;
 
     loop {
-        match Snapshot::remove(snapshot, false).await {
+        match remove_group_of(snapshot).await {
             Ok(()) => return,
             Err(err) if is_in_use(&err) && Instant::now() < deadline => {
                 sleep(SNAPSHOT_RETRY_INTERVAL).await;
@@ -453,10 +457,25 @@ async fn remove_snapshot(snapshot: &str) {
     }
 }
 
+/// Removes the group that holds the checkpoint at the path, with the checkpoint.
+async fn remove_group_of(checkpoint: &str) -> Result<(), MicrosandboxError> {
+    let group = Path::new(checkpoint).parent().ok_or_else(|| {
+        MicrosandboxError::Custom(format!("snapshot {checkpoint} has no group directory"))
+    })?;
+    Snapshot::open(group).await?.remove().await.map(|_| ())
+}
+
 /// Returns whether microsandbox refused to delete a snapshot because another operation uses it.
-/// microsandbox reports that only as a `Custom` error with this message.
+/// microsandbox reports that only by message: as a `Custom` error for a lock on the group, and
+/// as a `SnapshotIntegrity` error for a reader of one of its checkpoints.
 fn is_in_use(err: &MicrosandboxError) -> bool {
-    matches!(err, MicrosandboxError::Custom(message) if message.starts_with("snapshot is in use"))
+    match err {
+        MicrosandboxError::Custom(message) => message.starts_with("snapshot is in use"),
+        MicrosandboxError::SnapshotIntegrity(message) => {
+            message.starts_with("checkpoint is in use")
+        }
+        _ => false,
+    }
 }
 
 /// Logs why the change failed and returns the error the client sees.
@@ -495,7 +514,7 @@ pub const PROBE_LABEL: &str = "firebrick.upgrade-probe";
 const PROBE_PREFIX: &str = "fbk-upgrade-";
 
 /// Whether the sandbox is an upgrade probe.
-fn is_probe(sb: &SandboxHandle) -> bool {
+fn is_probe(sb: &SandboxRecord) -> bool {
     sb.config()
         .is_ok_and(|config| config.spec.labels.contains_key(PROBE_LABEL))
 }
@@ -550,7 +569,7 @@ async fn pull_image(
 
 /// Returns the manifest digest the probe sandbox was created from, or why it can't be read.
 async fn probe_digest(name: &str) -> Result<String, String> {
-    let sb = Sandbox::get(name)
+    let sb = records::get(name)
         .await
         .map_err(|err| format!("failed to get probe sandbox {name}: {err}"))?;
 
@@ -559,7 +578,7 @@ async fn probe_digest(name: &str) -> Result<String, String> {
 
 /// Returns the manifest digest of the image the sandbox was created from. Fails with
 /// `Internal` when it can't be read, so a sandbox whose image is unknown isn't recreated.
-fn current_digest(sb: &SandboxHandle) -> Result<String, SandboxError> {
+fn current_digest(sb: &SandboxRecord) -> Result<String, SandboxError> {
     manifest_digest(sb).map_err(|err| {
         tracing::error!(
             "failed to read the image digest of sandbox {}: {err}",
@@ -575,7 +594,7 @@ fn current_digest(sb: &SandboxHandle) -> Result<String, SandboxError> {
 /// Returns the manifest digest of the image the sandbox was created from, or why it can't be
 /// read. microsandbox keeps it in the sandbox's config, but doesn't expose it, so it's read
 /// from the config's JSON.
-fn manifest_digest(sb: &SandboxHandle) -> Result<String, String> {
+fn manifest_digest(sb: &SandboxRecord) -> Result<String, String> {
     let config: serde_json::Value = serde_json::from_str(sb.config_json())
         .map_err(|err| format!("the config isn't valid JSON: {err}"))?;
 
@@ -589,7 +608,7 @@ fn manifest_digest(sb: &SandboxHandle) -> Result<String, String> {
 /// Stops and removes the sandbox when it exists, logging a warning that names it as `what`
 /// when it can't be removed.
 async fn remove_leftover(name: &str, what: &str) {
-    let Ok(sb) = Sandbox::get(name).await else {
+    let Ok(sb) = records::get(name).await else {
         return;
     };
     let _ = stop_or_kill(&sb, STOP_TIMEOUT).await;
@@ -627,8 +646,17 @@ mod tests {
             "snapshot is in use by an active operation: /msb/snapshots/demo/snap_1".to_string(),
         );
 
+        // Removing a group reports a reader of one of its checkpoints this way.
+        let read = MicrosandboxError::SnapshotIntegrity(
+            "checkpoint is in use by an active reader: /msb/snapshots/demo/snap_1".to_string(),
+        );
+
         assert!(is_in_use(&in_use));
+        assert!(is_in_use(&read));
         assert!(!is_in_use(&MicrosandboxError::Custom("boom".to_string())));
+        assert!(!is_in_use(&MicrosandboxError::SnapshotIntegrity(
+            "boom".to_string()
+        )));
         assert!(!is_in_use(&MicrosandboxError::SnapshotNotFound(
             "snap_1".to_string()
         )));

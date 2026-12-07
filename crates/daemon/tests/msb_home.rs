@@ -293,7 +293,10 @@ fn assert_in_firebrick_home(root: &Path) {
     assert_exists(&home.join("bin").join(msb));
     assert_exists(&home.join("db/msb.db"));
     assert_exists(&home.join("sandboxes").join(NAME));
-    assert_exists(&home.join("tls/ca.crt"));
+    // Since microsandbox 0.8 each sandbox gets its own interception CA in `sandbox-tls`. On
+    // Windows it may go to a store in the user's profile instead.
+    #[cfg(unix)]
+    assert_exists(&home.join("sandbox-tls"));
     let default_home = root.join("home/.microsandbox");
     assert!(
         !default_home.exists(),

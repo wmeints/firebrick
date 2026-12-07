@@ -8,6 +8,7 @@
 //! at it, and adds the CAs one by one to the certificate directory.
 
 use super::{BUNDLE_PATH, ExitError, HOST_CAS_PATH, INTERCEPTION_CA_PATH, check_exit, has_network};
+use crate::records;
 use microsandbox::{MicrosandboxError, Sandbox};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -123,8 +124,16 @@ fn reports(stdout: &str) -> impl Iterator<Item = Report<'_>> {
 /// as root when the sandbox that just booted has a network. A failure logs a warning: the
 /// system bundle still holds the CAs.
 pub async fn apply(sb: &Sandbox) {
-    if !has_network(&sb.config().spec) {
-        return;
+    match records::spec(sb).await {
+        Ok(spec) if has_network(&spec) => {}
+        Ok(_) => return,
+        Err(err) => {
+            tracing::warn!(
+                "can't read the config of sandbox {}, so its CAs stay as they are: {err}",
+                sb.name()
+            );
+            return;
+        }
     }
 
     if let Err(err) = link(sb).await {
