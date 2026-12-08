@@ -9,4 +9,13 @@ ignore = [
   # microsandbox only create and use Ed25519 keys, so no RSA private-key
   # operation runs.
   "RUSTSEC-2023-0071",
+  # Wrong scalar multiplication results in the AVX-512 backend of
+  # curve25519-dalek 4.1.3, fixed in 5.1.0. The 4.1.3 copy comes in through
+  # x25519-dalek -> age -> microsandbox, which no semver-compatible update
+  # moves. In 4.x the AVX-512 backend only compiles on a nightly rustc, and
+  # Firebrick builds with the stable toolchain pinned in mise.toml. The bug
+  # also only affects Edwards and Ristretto points, not the x-only X25519
+  # that x25519-dalek uses. Remove this entry once microsandbox moves to a
+  # fixed curve25519-dalek.
+  "RUSTSEC-2026-0620",
 ]
