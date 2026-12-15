@@ -40,7 +40,7 @@ jobs:
           ref: ${{ inputs.tag }}
 
       # Installs only the Node and pnpm versions pinned in mise.toml.
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           # Pin mise itself; it verifies the checksums in mise.lock.
           version: 2026.9.10
