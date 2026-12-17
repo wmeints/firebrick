@@ -6,6 +6,7 @@ use super::error::SandboxError;
 use crate::records;
 use microsandbox::MicrosandboxError;
 use microsandbox::sandbox::{SandboxRecord, SandboxStatus};
+use std::path::Path;
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
@@ -165,9 +166,16 @@ pub(super) fn is_live(status: SandboxStatus) -> bool {
     )
 }
 
-/// Returns every sandbox, following the list cursor across pages.
+/// Returns every sandbox, following the list cursor across pages, without the ones
+/// microsandbox can't read (see [`list_all`]).
 pub(super) async fn list_all_sandboxes() -> Result<Vec<SandboxRecord>, SandboxError> {
-    list_all().await.map_err(|err| {
+    Ok(list_readable_sandboxes().await?.sandboxes)
+}
+
+/// Returns every sandbox like [`list_all_sandboxes`], and the names of the ones microsandbox
+/// can't read.
+pub(super) async fn list_readable_sandboxes() -> Result<Listing<SandboxRecord>, SandboxError> {
+    list_readable().await.map_err(|err| {
         tracing::error!(error = ?err, "failed to list sandboxes");
         SandboxError::internal("failed to list sandboxes")
     })
@@ -176,13 +184,131 @@ pub(super) async fn list_all_sandboxes() -> Result<Vec<SandboxRecord>, SandboxEr
 /// How often a listing starts over when a sandbox disappears while it runs.
 const LIST_ATTEMPTS: u32 = 5;
 
+/// The prefix of the names microsandbox gives the sandboxes it retains internally, which its
+/// listing leaves out.
+const RETAINED_PREFIX: &str = ".msb-retained-";
+
+/// The sandboxes of a listing, and the names of the ones microsandbox couldn't read.
+#[derive(Debug)]
+pub(super) struct Listing<T> {
+    /// The sandboxes microsandbox could read.
+    pub sandboxes: Vec<T>,
+    /// The names of the sandboxes microsandbox couldn't read.
+    pub unreadable: Vec<String>,
+}
+
 /// Returns every sandbox in the microsandbox home, following the list cursor across pages.
 ///
 /// microsandbox reconciles each sandbox of a page with its runtime state after reading the
 /// page, so a sandbox that another process removes in between fails the listing with
 /// `SandboxNotFound`. The listing then starts over, up to [`LIST_ATTEMPTS`] times.
+///
+/// A sandbox whose runtime state microsandbox can't check fails the whole listing, such as one
+/// whose recorded PID Windows gave to a process the user may not open (#352). The sandboxes are
+/// then read one by one, leaving out and logging the ones that fail.
 pub async fn list_all() -> Result<Vec<SandboxRecord>, MicrosandboxError> {
-    retry_while_not_found(list_pages).await
+    Ok(list_readable().await?.sandboxes)
+}
+
+/// Lists the sandboxes like [`list_all`], and returns the names of the ones it left out.
+async fn list_readable() -> Result<Listing<SandboxRecord>, MicrosandboxError> {
+    list_or_get_each(
+        || retry_while_not_found(list_pages),
+        || {
+            Ok(sandbox_names(
+                &microsandbox::config::config()?.sandboxes_dir(),
+            )?)
+        },
+        |name| async move { records::get(&name).await },
+    )
+    .await
+}
+
+/// Returns the sandboxes of `list`. When it fails, gets each sandbox in `names` with `get`
+/// instead, skipping the ones that were removed in the meantime and reporting the ones that
+/// fail. Fails with the error of `list` when the names can't be read.
+async fn list_or_get_each<T, L, LFut, G, GFut>(
+    list: L,
+    names: impl FnOnce() -> Result<Vec<String>, MicrosandboxError>,
+    get: G,
+) -> Result<Listing<T>, MicrosandboxError>
+where
+    L: FnOnce() -> LFut,
+    LFut: Future<Output = Result<Vec<T>, MicrosandboxError>>,
+    G: Fn(String) -> GFut,
+    GFut: Future<Output = Result<T, MicrosandboxError>>,
+{
+    let list_err = match list().await {
+        Ok(sandboxes) => {
+            return Ok(Listing {
+                sandboxes,
+                unreadable: vec![],
+            });
+        }
+        Err(err) => err,
+    };
+    tracing::warn!(error = ?list_err, "failed to list sandboxes; reading them one by one");
+
+    let names = names().map_err(|err| {
+        tracing::error!(error = ?err, "failed to read the names of the sandboxes");
+        list_err
+    })?;
+
+    get_each(names, get).await
+}
+
+/// Gets each sandbox in `names`, skipping the removed ones and reporting the ones that fail.
+async fn get_each<T, G, GFut>(names: Vec<String>, get: G) -> Result<Listing<T>, MicrosandboxError>
+where
+    G: Fn(String) -> GFut,
+    GFut: Future<Output = Result<T, MicrosandboxError>>,
+{
+    let mut listing = Listing {
+        sandboxes: vec![],
+        unreadable: vec![],
+    };
+
+    for name in names {
+        match get(name.clone()).await {
+            Ok(sandbox) => listing.sandboxes.push(sandbox),
+            Err(MicrosandboxError::SandboxNotFound(_)) => {}
+            Err(err) => {
+                tracing::error!(
+                    error = ?err,
+                    "failed to read sandbox {name}; it's listed with an unknown status"
+                );
+                listing.unreadable.push(name);
+            }
+        }
+    }
+
+    Ok(listing)
+}
+
+/// Returns the names of the sandboxes with a directory in `sandboxes_dir`, sorted, without
+/// the ones microsandbox retains internally. Returns none when the directory doesn't exist.
+fn sandbox_names(sandboxes_dir: &Path) -> std::io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(sandboxes_dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(err) => return Err(err),
+    };
+    let mut names = vec![];
+
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if let Some(name) = entry.file_name().to_str()
+            && !name.starts_with(RETAINED_PREFIX)
+        {
+            names.push(name.to_string());
+        }
+    }
+
+    names.sort();
+    Ok(names)
 }
 
 /// Lists every page of sandboxes once.
@@ -298,6 +424,83 @@ mod tests {
         assert_eq!(
             calls.load(std::sync::atomic::Ordering::SeqCst),
             LIST_ATTEMPTS
+        );
+    }
+
+    fn permission_denied() -> MicrosandboxError {
+        std::io::Error::from(std::io::ErrorKind::PermissionDenied).into()
+    }
+
+    /// Gets the sandbox with the name, failing for `unreadable` and `removed`.
+    fn get_by_name(name: String) -> std::future::Ready<Result<String, MicrosandboxError>> {
+        std::future::ready(match name.as_str() {
+            "unreadable" => Err(permission_denied()),
+            "removed" => Err(not_found()),
+            _ => Ok(name),
+        })
+    }
+
+    #[tokio::test]
+    async fn listing_that_succeeds_doesnt_get_sandboxes_by_name() {
+        let listing = list_or_get_each(
+            || std::future::ready(Ok(vec!["listed".to_string()])),
+            || panic!("the names are only needed when the listing fails"),
+            get_by_name,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(listing.sandboxes, ["listed"]);
+        assert!(listing.unreadable.is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_listing_gets_each_sandbox_and_reports_the_unreadable_ones() {
+        let names = ["first", "unreadable", "removed", "last"].map(String::from);
+
+        let listing = list_or_get_each(
+            || std::future::ready(Err::<Vec<String>, _>(permission_denied())),
+            || Ok(names.to_vec()),
+            get_by_name,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(listing.sandboxes, ["first", "last"]);
+        assert_eq!(listing.unreadable, ["unreadable"]);
+    }
+
+    #[tokio::test]
+    async fn failed_listing_returns_its_error_when_the_names_cant_be_read() {
+        let result = list_or_get_each(
+            || std::future::ready(Err::<Vec<String>, _>(permission_denied())),
+            || Err(MicrosandboxError::Runtime("no home".into())),
+            get_by_name,
+        )
+        .await;
+
+        assert!(matches!(result, Err(MicrosandboxError::Io(_))));
+    }
+
+    #[test]
+    fn sandbox_names_are_the_directories_except_retained_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["beta", "alpha", ".msb-retained-1-alpha"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        std::fs::write(dir.path().join("stray-file"), "").unwrap();
+
+        assert_eq!(sandbox_names(dir.path()).unwrap(), ["alpha", "beta"]);
+    }
+
+    #[test]
+    fn sandbox_names_are_empty_without_a_sandboxes_directory() {
+        let dir = tempfile::tempdir().unwrap();
+
+        assert!(
+            sandbox_names(&dir.path().join("sandboxes"))
+                .unwrap()
+                .is_empty()
         );
     }
 

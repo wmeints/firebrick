@@ -47,7 +47,8 @@ use settings::{
     workspace_mount_path, workspace_path_of,
 };
 use status::{
-    current_status, get_sandbox, is_live, list_all_sandboxes, listed_info, retry_while_not_found,
+    current_status, get_sandbox, is_live, list_all_sandboxes, list_readable_sandboxes, listed_info,
+    retry_while_not_found,
 };
 pub use status::{list_all, stop_or_kill};
 
@@ -200,6 +201,19 @@ impl SandboxInfo {
                 .as_deref()
                 .and_then(|image| upgrade_image(image, firebrick_spec::DEFAULT_IMAGE)),
             image,
+        }
+    }
+
+    /// Reports a sandbox microsandbox can't read with only its name, and an unknown status.
+    fn unreadable(name: String) -> Self {
+        Self {
+            name,
+            status: None,
+            hostname: None,
+            workspace_path: None,
+            workspace_host_path: None,
+            image: None,
+            upgrade_image: None,
         }
     }
 }
@@ -585,14 +599,16 @@ impl SandboxManager {
 
         Ok(SandboxInfo::of(&sb, Some(current_status(&sb).await?)))
     }
-    /// Returns every sandbox.
+    /// Returns every sandbox, and the ones microsandbox can't read with an unknown status.
     pub async fn list(&self) -> Result<Vec<SandboxInfo>, SandboxError> {
+        let listing = list_readable_sandboxes().await?;
         let mut sandboxes = vec![];
 
-        for sb in list_all_sandboxes().await? {
+        for sb in listing.sandboxes {
             sandboxes.extend(listed_info(&sb).await?);
         }
 
+        sandboxes.extend(listing.unreadable.into_iter().map(SandboxInfo::unreadable));
         Ok(sandboxes)
     }
     /// Connects to the running sandbox with the name and starts its URL relay.
