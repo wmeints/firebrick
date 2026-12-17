@@ -224,7 +224,11 @@ pub(super) fn new_sandbox_settings(
         env: request.env.cloned().unwrap_or_default(),
         init: request.init,
         resources,
-        root_disk_mib: Some(request.root_disk_mib),
+        root_disk_mib: Some(
+            request
+                .root_disk_mib
+                .unwrap_or(firebrick_spec::DEFAULT_ROOT_DISK_MIB),
+        ),
     }
 }
 
@@ -446,7 +450,7 @@ mod tests {
             clipboard,
             env,
             git_identity: None,
-            root_disk_mib: 16 * 1024,
+            root_disk_mib: None,
         };
         let resources = Resources {
             cpus: 1,

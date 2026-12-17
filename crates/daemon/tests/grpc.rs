@@ -974,6 +974,29 @@ async fn stopped_sandbox_grows_its_root_disk_and_keeps_its_files() {
 }
 
 #[tokio::test]
+async fn start_without_a_root_disk_size_keeps_the_disk() {
+    let name: &str = &sandbox_name("root-keep");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("root-keep").await;
+    let mut client = daemon.client().await;
+    start_with_root_disk(&mut client, name, "4 GiB").await;
+
+    let running = start(&mut client, start_request(name)).await.unwrap();
+    stop_sandbox(&mut client, name).await;
+    let stopped = start(&mut client, start_request(name)).await.unwrap();
+    wait_for_status(&mut client, name, SandboxStatus::Running).await;
+    let size = root_fs_mib(&mut client, name).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    assert_eq!(notice_of(&running), None);
+    assert_eq!(notice_of(&stopped), None);
+    assert_fills_disk(size, 4 * 1024);
+}
+
+#[tokio::test]
 async fn running_sandbox_keeps_its_root_disk_and_tells_why() {
     let name: &str = &sandbox_name("root-running");
     remove_sandbox(name).await;

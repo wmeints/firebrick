@@ -289,10 +289,11 @@ time, and the `env` and a larger root disk every time the sandbox starts (see
 [Setting environment variables](#setting-environment-variables) and
 [Growing the root disk](#growing-the-root-disk)). Like `fbk run`, the CLI first
 checks the status of the sandbox: it waits for a starting one (max 120s), fails
-for a stopping or paused one, and sends `StartSandbox` with the spec's ports for
-a running, stopped or crashed one. The daemon's `StartSandbox` is idempotent as
-well: it returns without starting a sandbox that is already running or starting,
-and treats a start that loses a race with another start as a success.
+for a stopping or paused one, and sends `StartSandbox` with the spec's ports,
+`env` and `volumes.root` for a running, stopped or crashed one. The daemon's
+`StartSandbox` is idempotent as well: it returns without starting a sandbox that
+is already running or starting, and treats a start that loses a race with
+another start as a success.
 
 The daemon parses the `network` rules of every `StartSandbox` and rejects an
 invalid one with `INVALID_ARGUMENT` before it looks up the sandbox. When it
@@ -852,12 +853,14 @@ compares the requested size with the one in the sandbox's config
   the error, which fbk prints.
 
 A disk of the requested size is left alone: microsandbox refuses a request for
-the size a disk already has. `UpdateNetwork` keeps the disk, because it
-recreates the sandbox from a snapshot of it. microsandbox records a disk
-restored from a snapshot without a size, which reads as 4 GiB, so fbkd records
-the old size on the recreated sandbox with `modify().root_disk_size(..)` and
-`.next_start()`, and `UpgradeSandbox` gives the new root filesystem the old
-size, or the default when that is larger.
+the size a disk already has. A request without a root size, such as the one of
+`fbk start <name>`, which has no spec to read it from, keeps the disk at any
+size and gets no notice; only a new sandbox gets the default size.
+`UpdateNetwork` keeps the disk, because it recreates the sandbox from a snapshot
+of it. microsandbox records a disk restored from a snapshot without a size,
+which reads as 4 GiB, so fbkd records the old size on the recreated sandbox with
+`modify().root_disk_size(..)` and `.next_start()`, and `UpgradeSandbox` gives
+the new root filesystem the old size, or the default when that is larger.
 
 ### Forwarding ports
 

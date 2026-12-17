@@ -122,8 +122,9 @@ pub struct StartSandbox<'a> {
     /// the stored ones. No name is also the name of a secret the sandbox gets.
     pub env: Option<&'a BTreeMap<String, String>>,
     /// Size of the root disk in MiB, at least [`firebrick_spec::MIN_ROOT_DISK_MIB`]. Applied
-    /// when the sandbox is created, and grown to when a stopped sandbox starts.
-    pub root_disk_mib: u32,
+    /// when the sandbox is created, and grown to when a stopped sandbox starts. `None` gives a new
+    /// sandbox [`firebrick_spec::DEFAULT_ROOT_DISK_MIB`] and keeps the disk of an existing one.
+    pub root_disk_mib: Option<u32>,
     /// The git identity of the sandbox's default user, applied whenever the request leaves the
     /// sandbox running; `None` leaves its git config alone.
     pub git_identity: Option<GitIdentity<'a>>,
@@ -816,21 +817,27 @@ async fn start_existing_sandbox(
 }
 
 /// Gives the stopped sandbox the requested environment variables and grows its root disk to the
-/// requested size. Returns why its root disk didn't get that size, if it didn't.
+/// requested size, if any. Returns why its root disk didn't get that size, if it didn't.
 async fn prepare_stopped(
     sb: &SandboxRecord,
     request: StartSandbox<'_>,
 ) -> Result<Option<RootDiskNotice>, SandboxError> {
     sync_env(sb, request.env).await?;
 
-    Ok(root_disk::grow_stopped(sb, request.root_disk_mib).await)
+    let Some(requested_mib) = request.root_disk_mib else {
+        return Ok(None);
+    };
+
+    Ok(root_disk::grow_stopped(sb, requested_mib).await)
 }
 
 /// Returns the requested settings the running sandbox gets when it restarts.
 fn pending_restart(sb: &SandboxRecord, request: StartSandbox<'_>) -> Result<Pending, SandboxError> {
     Ok(Pending {
         env_restart: env_pending_restart(sb, request)?,
-        root_disk: root_disk::pending(sb, request.root_disk_mib),
+        root_disk: request
+            .root_disk_mib
+            .and_then(|requested_mib| root_disk::pending(sb, requested_mib)),
     })
 }
 

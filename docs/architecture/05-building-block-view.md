@@ -359,12 +359,13 @@ C4Component
   endpoint and its connections in `transport`, and the signals that stop the
   daemon in `shutdown`. It converts requested resources and volumes to vCPUs and
   MiB, falling back to the defaults from `firebrick-spec` (for the Docker volume
-  and the root disk also when the request's `docker` or `root` size is empty),
-  and rejects invalid values with `INVALID_ARGUMENT`, a root disk below 4 GiB
-  too. It parses the network rules of a `StartSandbox` or `UpdateNetwork`
-  request with `firebrick-spec` and rejects an invalid rule with
-  `INVALID_ARGUMENT`, also when the sandbox already exists. It rejects a port
-  outside 1 to 65535 or a host port that is listed twice, and an
+  also when the request's `docker` size is empty), and rejects invalid values
+  with `INVALID_ARGUMENT`, a root disk below 4 GiB too. A missing or empty
+  `root` size stays unset: `sandboxes` gives a new sandbox the default and keeps
+  the root disk of an existing one. It parses the network rules of a
+  `StartSandbox` or `UpdateNetwork` request with `firebrick-spec` and rejects an
+  invalid rule with `INVALID_ARGUMENT`, also when the sandbox already exists. It
+  rejects a port outside 1 to 65535 or a host port that is listed twice, and an
   `UpgradeSandbox` request without a sandbox name, with `INVALID_ARGUMENT`.
   Every request that names a sandbox, including the scope of a secret, has its
   name checked with `firebrick_spec::validate_sandbox_name` first (see
