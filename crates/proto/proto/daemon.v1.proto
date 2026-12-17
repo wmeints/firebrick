@@ -144,6 +144,9 @@ message SandboxVolumes {
   // Size of the root disk, at least 4 GiB. Empty means the default of 16 GiB. A stopped sandbox
   // with a smaller root disk grows to it on start.
   string root = 2;
+  // How much the sandbox may add to the workspace, applied when the sandbox is created. Writes
+  // past it fail with ENOSPC. Empty means the default of 4 GiB.
+  string workspace = 3;
 }
 
 // A stream of image pull and mise install progress, ending with the started sandbox. Errors end

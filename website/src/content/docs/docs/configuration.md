@@ -22,6 +22,7 @@ mise:
 volumes:
   root: 16 GiB
   docker: 20 GiB
+  workspace: 4 GiB
 ```
 
 The file names no `image`, so the sandbox runs the `firebrick-base` image of the
@@ -38,28 +39,29 @@ when that sandbox exists, also when the rest of the file is invalid. Only when
 the file it replaces has no readable `name` does `fbk init --force` skip the
 daemon and name the new file after the directory.
 
-| Field               | Description                                                                                                           | Default                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `name`              | Name of the sandbox, following the rule below the table.                                                              | Required                                    |
-| `image`             | OCI image the sandbox runs.                                                                                           | `ghcr.io/wmeints/firebrick-base:v<version>` |
-| `init`              | Run the image's `/sbin/init` as PID 1.                                                                                | `true`                                      |
-| `mise.enabled`      | Apply your dotfiles and install the project's mise tools on start.                                                    | `true`                                      |
-| `mise.config`       | Host directory with your mise dotfiles, resolved like `mounts[].host`.                                                | None                                        |
-| `resources.cpu`     | Number of vCPUs.                                                                                                      | `2`                                         |
-| `resources.memory`  | Memory in `Mi`/`MiB` or `Gi`/`GiB`, such as `512 MiB` or `4Gi`.                                                       | `4 GiB`                                     |
-| `volumes.root`      | Size of the root disk, which holds installed packages, in the same units as `memory`. At least `4 GiB`.               | `16 GiB`                                    |
-| `volumes.docker`    | Size of the Docker data disk, in the same units as `memory`.                                                          | `20 GiB`                                    |
-| `network.enabled`   | Give the sandbox a network device.                                                                                    | `true`                                      |
-| `network.enforce`   | Deny outgoing traffic unless a rule allows it.                                                                        | `false`                                     |
-| `network.allow`     | Destinations the sandbox may connect to.                                                                              | Empty                                       |
-| `network.deny`      | Destinations the sandbox may not connect to, even if allowed.                                                         | Empty                                       |
-| `network.proxy`     | Host-side outbound proxy: `http://host:port`, `socks4://host:port` or `socks5://host:port`; host is a DNS name or IP. | None                                        |
-| `ports`             | Host ports to forward to the sandbox.                                                                                 | Empty                                       |
-| `mounts[].host`     | Host directory: absolute, `~/...`, `~user/...` or relative to the spec.                                               | Required per mount                          |
-| `mounts[].guest`    | Absolute guest path to mount it at. Each path may appear only once.                                                   | Required per mount                          |
-| `mounts[].readonly` | Mount the directory read-only.                                                                                        | `false`                                     |
-| `clipboard`         | Let programs in the sandbox read and write the host clipboard.                                                        | `false`                                     |
-| `env`               | Environment variables every process in the sandbox gets.                                                              | Empty                                       |
+| Field               | Description                                                                                                                    | Default                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| `name`              | Name of the sandbox, following the rule below the table.                                                                       | Required                                    |
+| `image`             | OCI image the sandbox runs.                                                                                                    | `ghcr.io/wmeints/firebrick-base:v<version>` |
+| `init`              | Run the image's `/sbin/init` as PID 1.                                                                                         | `true`                                      |
+| `mise.enabled`      | Apply your dotfiles and install the project's mise tools on start.                                                             | `true`                                      |
+| `mise.config`       | Host directory with your mise dotfiles, resolved like `mounts[].host`.                                                         | None                                        |
+| `resources.cpu`     | Number of vCPUs.                                                                                                               | `2`                                         |
+| `resources.memory`  | Memory in `Mi`/`MiB` or `Gi`/`GiB`, such as `512 MiB` or `4Gi`.                                                                | `4 GiB`                                     |
+| `volumes.root`      | Size of the root disk, which holds installed packages, in the same units as `memory`. At least `4 GiB`.                        | `16 GiB`                                    |
+| `volumes.docker`    | Size of the Docker data disk, in the same units as `memory`.                                                                   | `20 GiB`                                    |
+| `volumes.workspace` | How much the sandbox may add to the project directory, in the same units as `memory`. See [Workspace quota](#workspace-quota). | `4 GiB`                                     |
+| `network.enabled`   | Give the sandbox a network device.                                                                                             | `true`                                      |
+| `network.enforce`   | Deny outgoing traffic unless a rule allows it.                                                                                 | `false`                                     |
+| `network.allow`     | Destinations the sandbox may connect to.                                                                                       | Empty                                       |
+| `network.deny`      | Destinations the sandbox may not connect to, even if allowed.                                                                  | Empty                                       |
+| `network.proxy`     | Host-side outbound proxy: `http://host:port`, `socks4://host:port` or `socks5://host:port`; host is a DNS name or IP.          | None                                        |
+| `ports`             | Host ports to forward to the sandbox.                                                                                          | Empty                                       |
+| `mounts[].host`     | Host directory: absolute, `~/...`, `~user/...` or relative to the spec.                                                        | Required per mount                          |
+| `mounts[].guest`    | Absolute guest path to mount it at. Each path may appear only once.                                                            | Required per mount                          |
+| `mounts[].readonly` | Mount the directory read-only.                                                                                                 | `false`                                     |
+| `clipboard`         | Let programs in the sandbox read and write the host clipboard.                                                                 | `false`                                     |
+| `env`               | Environment variables every process in the sandbox gets.                                                                       | Empty                                       |
 
 The `name` is 1 to 128 characters long, starts with a letter or digit, and
 contains only ASCII letters, digits, `.`, `-` and `_`, such as `my-project` or
@@ -488,6 +490,20 @@ A root disk can't shrink. With a smaller `volumes.root`, the sandbox keeps its
 disk and `fbk start` tells you to recreate the sandbox with `fbk rm --force &&
 fbk start`. When growing the disk fails, the sandbox starts with its current
 disk and `fbk start` prints the error.
+
+## Workspace quota
+
+The project directory is mounted from the host, so its files live on the host's
+disk. To keep an agent from filling that disk, the sandbox may add at most
+`volumes.workspace` to it, `4 GiB` by default. Files that were there when the
+sandbox first wrote to the directory after it booted don't count, and deleted
+files free their space again. Writes past the quota fail with `No space left on
+device` (`ENOSPC`), even when the host disk has room.
+
+Raise `volumes.workspace` when a long session or a large build, such as a Rust
+`target` directory or `node_modules`, needs more. The quota applies when the
+sandbox is created, so recreate an existing sandbox with `fbk rm --force && fbk
+start`; restarting it resets the count. Extra `mounts` keep a quota of 4 GiB.
 
 ## Docker data disk
 

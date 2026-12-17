@@ -409,11 +409,13 @@ C4Component
   (`recreate`). The `provision` submodules apply the parts of a spec to a
   sandbox. It creates sandboxes from the requested image (or the default image)
   with the requested vCPUs and memory, mounts the workspace read/write at
-  `/workspaces/<leaf>`, bind mounts the extra `mounts` of the request the same
-  way (owner `1000:1000`, host permissions mirrored, read-only when asked) after
-  rejecting a relative host path, an invalid guest path, or one that equals the
-  workspace path or `/var/lib/docker` with `INVALID_ARGUMENT`, attaches a
-  sandbox-owned ext4 disk of the requested size at `/var/lib/docker` (see
+  `/workspaces/<leaf>` with the requested write quota (see
+  [ADR 0072](decisions/0072-make-the-workspace-write-quota-configurable.md)),
+  bind mounts the extra `mounts` of the request the same way (owner `1000:1000`,
+  host permissions mirrored, read-only when asked) after rejecting a relative
+  host path, an invalid guest path, or one that equals the workspace path or
+  `/var/lib/docker` with `INVALID_ARGUMENT`, attaches a sandbox-owned ext4 disk
+  of the requested size at `/var/lib/docker` (see
   [ADR 0015](decisions/0015-give-each-sandbox-a-docker-data-disk.md)), gives the
   root filesystem a root disk of the requested size, applies the egress rules
   with the `network` module and adds the global secrets, with the sandbox's own

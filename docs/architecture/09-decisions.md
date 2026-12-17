@@ -71,3 +71,4 @@
 - [ADR 0069 - Trust the host's root CAs in every sandbox](decisions/0069-trust-the-hosts-root-cas-in-every-sandbox.md)
 - [ADR 0070 - Build the guest kernel from a config fragment](decisions/0070-build-the-guest-kernel-from-a-config-fragment.md)
 - [ADR 0071 - Look up sandboxes as microsandbox records](decisions/0071-look-up-sandboxes-as-microsandbox-records.md)
+- [ADR 0072 - Make the workspace write quota configurable](decisions/0072-make-the-workspace-write-quota-configurable.md)

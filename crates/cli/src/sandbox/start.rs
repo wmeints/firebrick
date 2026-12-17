@@ -380,6 +380,7 @@ pub(super) fn build_start_request(
         volumes: Some(SandboxVolumes {
             docker: spec.volumes.docker,
             root: spec.volumes.root,
+            workspace: spec.volumes.workspace,
         }),
         workspace: workspace.to_string_lossy().into_owned(),
         init: Some(spec.init.unwrap_or(true)),
@@ -630,7 +631,7 @@ mod tests {
     fn start_request_carries_the_image_and_resources_of_the_spec() {
         let request = start_request_with(
             "name: dev\nimage: alpine:3.22\ninit: false\nmise:\n  enabled: false\n\
-             resources:\n  cpu: 4\n  memory: 8Gi\nvolumes:\n  docker: 40 GiB\n  root: 32 GiB\n",
+             resources:\n  cpu: 4\n  memory: 8Gi\nvolumes:\n  docker: 40 GiB\n  root: 32 GiB\n  workspace: 64 GiB\n",
         );
         let resources = request.resources.unwrap();
         let volumes = request.volumes.unwrap();
@@ -640,8 +641,12 @@ mod tests {
         assert_eq!(request.mise, Some(false));
         assert_eq!((resources.cpu, resources.memory.as_str()), (4, "8Gi"));
         assert_eq!(
-            (volumes.docker.as_str(), volumes.root.as_str()),
-            ("40 GiB", "32 GiB")
+            (
+                volumes.docker.as_str(),
+                volumes.root.as_str(),
+                volumes.workspace.as_str()
+            ),
+            ("40 GiB", "32 GiB", "64 GiB")
         );
     }
 
@@ -737,6 +742,7 @@ mod tests {
             Some(SandboxVolumes {
                 docker: firebrick_spec::VolumesSpec::default().docker,
                 root: "16 GiB".to_string(),
+                workspace: "4 GiB".to_string(),
             })
         );
     }

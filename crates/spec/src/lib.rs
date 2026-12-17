@@ -166,6 +166,14 @@ pub struct VolumesSpec {
         deserialize_with = "deserialize_size"
     )]
     pub docker: String,
+    /// How much the sandbox may add to the workspace beyond the files it holds when the sandbox
+    /// first writes to it after a boot. Writes past it fail with `ENOSPC`, so an agent can't fill
+    /// the host disk through the workspace.
+    #[serde(
+        default = "default_workspace_volume",
+        deserialize_with = "deserialize_size"
+    )]
+    pub workspace: String,
 }
 
 impl Default for VolumesSpec {
@@ -174,6 +182,7 @@ impl Default for VolumesSpec {
         Self {
             root: default_root_volume(),
             docker: default_docker_volume(),
+            workspace: default_workspace_volume(),
         }
     }
 }
@@ -186,6 +195,12 @@ fn default_root_volume() -> String {
 /// Size of the Docker volume when the spec doesn't set one.
 fn default_docker_volume() -> String {
     "20 GiB".to_string()
+}
+
+/// Write quota of the workspace when the spec doesn't set one: microsandbox's own default for
+/// bind mounts.
+fn default_workspace_volume() -> String {
+    "4 GiB".to_string()
 }
 
 fn deserialize_mise<'de, D: Deserializer<'de>>(
@@ -691,6 +706,34 @@ mod tests {
                 diagnostic.message
             );
         }
+    }
+
+    #[test]
+    fn workspace_volume_defaults_to_4_gib_and_can_be_set() {
+        let default = write_spec("name: dev\n");
+        let set = write_spec("name: dev\nvolumes:\n  workspace: 64GiB\n");
+
+        let default = from_file(default.path()).unwrap().unwrap();
+        let set = from_file(set.path()).unwrap().unwrap();
+
+        assert_eq!(default.volumes.workspace, "4 GiB");
+        assert_eq!(set.volumes.workspace, "64GiB");
+    }
+
+    #[test]
+    fn invalid_workspace_volume_returns_diagnostic() {
+        let file = write_spec("name: dev\nvolumes:\n  workspace: 0 GiB\n");
+
+        let diagnostic = from_file(file.path()).unwrap_err().diagnostic().unwrap();
+
+        assert_eq!((diagnostic.line, diagnostic.column), (3, 14));
+        assert!(
+            diagnostic
+                .message
+                .starts_with("volumes.workspace: invalid size `0 GiB`"),
+            "{}",
+            diagnostic.message
+        );
     }
 
     #[test]

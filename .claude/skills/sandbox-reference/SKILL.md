@@ -181,6 +181,16 @@ source before you build on it when `Cargo.lock` has a newer version.
   old size afterwards with `modify().root_disk_size(..).next_start()`. `fbkd`
   sizes it from `volumes.root` (ADR 0059).
 
+- Every bind mount gets a guest-write quota: `MountBuilder::quota(mib)`, or
+  `DEFAULT_BIND_QUOTA_MIB` (4 GiB) without it (`$M/runtime/spawn.rs`). It counts
+  what the guest adds beyond the directory's size at its first write after a
+  boot; past it writes fail with `ENOSPC`. The count isn't lowered on delete,
+  but at the limit the passthrough filesystem walks the tree for the real size
+  (`microsandbox-filesystem-$V/lib/backends/passthroughfs/quota.rs`). It's
+  stored as `VolumeMount::Bind { quota_mib }` and `modify()` can't change it.
+  `fbkd` sets the workspace's from `volumes.workspace` (ADR 0072). Verified on
+  0.8.4 from the source.
+
 **Guest kernel**
 
 - The guest kernel is the prebuilt `libkrunfw` of the microsandbox release
