@@ -1544,10 +1544,11 @@ killed during a pull.
 
 The upgraded sandbox keeps its name, labels (and so its SSH host name, mise
 setting, stored ports and `firebrick.network` rules), workspace mount, extra
-mounts, resources, Docker disk size, `init` setting and secrets. Its root
-filesystem and Docker disk are new, the root disk with the old size or the
-default when that is larger: installed packages, files outside the workspace and
-Docker images don't survive, because a snapshot can't move to another image (see
+mounts, resources, Docker disk size, workspace write quota, `init` setting and
+secrets. Its root filesystem and Docker disk are new, the root disk with the old
+size or the default when that is larger: installed packages, files outside the
+workspace and Docker images don't survive, because a snapshot can't move to
+another image (see
 [ADR 0041](decisions/0041-upgrade-sandboxes-to-a-fresh-root-filesystem-and-docker-disk.md)).
 The snapshot is only kept when the create fails, so the user can recover the old
 sandbox from it.

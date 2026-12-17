@@ -597,19 +597,51 @@ mod tests {
         settings.resources.workspace_quota_mib = 8 * 1024;
 
         let spec = built_spec(&settings).await;
+        let quota = spec.mounts.iter().find_map(|mount| match mount {
+            VolumeMount::Bind {
+                guest, quota_mib, ..
+            } if guest == "/workspaces/project" => Some(*quota_mib),
+            _ => None,
+        });
 
-        assert_eq!(
-            workspace_quota_mib(&spec.mounts, spec.runtime.workdir.as_deref()),
-            8 * 1024
-        );
+        assert_eq!(quota, Some(Some(8 * 1024)));
     }
 
-    #[test]
-    fn workspace_quota_defaults_to_the_spec_default_without_a_stored_quota() {
-        assert_eq!(
-            workspace_quota_mib(&[], Some("/workspaces/project")),
-            4 * 1024
-        );
+    /// Returns the mounts of a sandbox with a 1 GiB extra mount at `/data` and, when `quota_mib`
+    /// isn't `None`, a workspace at `/workspaces/project` with that quota, or no quota when it's
+    /// `Some(None)`.
+    async fn mounts_with(quota_mib: Option<Option<u32>>) -> Vec<VolumeMount> {
+        let builder = Sandbox::builder("dev")
+            .image("ubuntu:26.04")
+            .volume("/data", |m| m.bind(host("/home/user/data")).quota(1024));
+        let builder = match quota_mib {
+            Some(quota_mib) => builder.volume("/workspaces/project", |m| workspace(m, quota_mib)),
+            None => builder,
+        };
+
+        builder.build().await.unwrap().spec.mounts
+    }
+
+    /// Binds the workspace with the quota, or without one.
+    fn workspace(builder: MountBuilder, quota_mib: Option<u32>) -> MountBuilder {
+        let builder = builder.bind(host("/home/user/project"));
+
+        match quota_mib {
+            Some(mib) => builder.quota(mib),
+            None => builder,
+        }
+    }
+
+    /// Returns the workspace quota read back from the mounts of [`mounts_with`].
+    async fn read_back_quota(quota_mib: Option<Option<u32>>) -> u32 {
+        workspace_quota_mib(&mounts_with(quota_mib).await, Some("/workspaces/project"))
+    }
+
+    #[tokio::test]
+    async fn workspace_quota_reads_the_workspace_mount_or_falls_back_to_the_default() {
+        assert_eq!(read_back_quota(Some(Some(8 * 1024))).await, 8 * 1024);
+        assert_eq!(read_back_quota(Some(None)).await, 4 * 1024);
+        assert_eq!(read_back_quota(None).await, 4 * 1024);
     }
 
     #[test]

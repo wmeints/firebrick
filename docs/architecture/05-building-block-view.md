@@ -946,20 +946,21 @@ C4Component
   invalid. It owns the defaults (`ghcr.io/wmeints/firebrick-base:v<version>` as
   `DEFAULT_IMAGE`, which `default_spec` leaves out of the spec so it follows the
   release, `init: true`, `mise.enabled: true`, no shared clipboard, 2 vCPUs, `4
-  GiB` of memory, a `16 GiB` root disk and a `20 GiB` Docker volume in
-  `VolumesSpec::default()`), `parse_size_mib`, which reads memory and volume
-  sizes in `Mi`/`MiB` or `Gi`/`GiB`, and `parse_root_disk_mib`, which also
-  rejects a root disk below `MIN_ROOT_DISK_MIB` (4 GiB). The CLI and daemon both
-  use them. `NetworkSpec::allow` and `NetworkSpec::deny` move rules between the
-  lists, `NetworkSpec::is_enabled` reads `enabled` with its default, and
-  `to_file` writes a spec back as YAML, leaving out unset fields. A boolean
-  `mise`, the form before it became a map, is reported at the value with a
-  message naming `mise.enabled`; `migrate_mise` rewrites the top-level `mise:
-  <bool>` line in the text of a spec to `mise:` with `enabled: <bool>`, keeping
-  the rest of the text. `MountSpec::mise_dotfiles` returns the read-only mount
-  at `/opt/firebrick/dotfiles`, which the CLI approves and the daemon creates.
-  The crate root holds `SandboxSpec` and its defaults, and re-exports the rest
-  from private modules: `network`, `ports`, `env`, `mounts` and `names` for the
+  GiB` of memory, a `16 GiB` root disk, a `20 GiB` Docker volume and a `4 GiB`
+  workspace write quota in `VolumesSpec::default()`), `parse_size_mib`, which
+  reads memory and volume sizes in `Mi`/`MiB` or `Gi`/`GiB`, and
+  `parse_root_disk_mib`, which also rejects a root disk below
+  `MIN_ROOT_DISK_MIB` (4 GiB). The CLI and daemon both use them.
+  `NetworkSpec::allow` and `NetworkSpec::deny` move rules between the lists,
+  `NetworkSpec::is_enabled` reads `enabled` with its default, and `to_file`
+  writes a spec back as YAML, leaving out unset fields. A boolean `mise`, the
+  form before it became a map, is reported at the value with a message naming
+  `mise.enabled`; `migrate_mise` rewrites the top-level `mise: <bool>` line in
+  the text of a spec to `mise:` with `enabled: <bool>`, keeping the rest of the
+  text. `MountSpec::mise_dotfiles` returns the read-only mount at
+  `/opt/firebrick/dotfiles`, which the CLI approves and the daemon creates. The
+  crate root holds `SandboxSpec` and its defaults, and re-exports the rest from
+  private modules: `network`, `ports`, `env`, `mounts` and `names` for the
   fields, `error`, `file` for reading and writing without following symlinks,
   and `edit` for the line-based edits of the text.
 - `firebrick-utils` (`crates/utils`) - Well-known paths: the daemon socket
