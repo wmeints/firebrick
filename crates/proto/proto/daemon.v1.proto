@@ -141,8 +141,9 @@ message SandboxResources {
 message SandboxVolumes {
   // Size of the disk mounted at /var/lib/docker. Empty means the default of 20 GiB.
   string docker = 1;
-  // Size of the root disk, at least 4 GiB. Empty means the default of 16 GiB. A stopped sandbox
-  // with a smaller root disk grows to it on start.
+  // Size of the root disk, at least 4 GiB. Empty gives a new sandbox the default of 16 GiB and
+  // keeps the root disk of an existing one. A stopped sandbox with a smaller root disk grows to
+  // it on start.
   string root = 2;
 }
 

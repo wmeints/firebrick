@@ -476,7 +476,8 @@ when the sandbox stops, and `fbk rm` deletes it with the sandbox.
 
 When you raise `volumes.root`, `fbk start` grows the disk of a stopped sandbox
 before it boots, without losing what's on it. Sandboxes created by an older
-version have a 4 GiB root disk, which grows to 16 GiB the same way. A running
+version have a 4 GiB root disk, which grows to 16 GiB the same way. `fbk start
+<name>` doesn't read `.firebrick.yml`, so it leaves the disk as it is. A running
 sandbox keeps its disk until it restarts:
 
 ```console

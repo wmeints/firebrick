@@ -606,9 +606,10 @@ mod tests {
     }
 
     #[test]
-    fn existing_start_request_carries_the_git_identity_ports_and_env() {
+    fn existing_start_request_carries_the_spec_settings_and_git_identity() {
         let mut spec = firebrick_spec::default_spec("dev".to_string());
         spec.env = BTreeMap::from([("A".to_string(), "1".to_string())]);
+        spec.volumes.root = "32 GiB".to_string();
 
         let request =
             existing_start_request(&spec, Path::new("/home/user/project"), Some(identity()));
@@ -616,18 +617,12 @@ mod tests {
         assert_eq!(request.git_identity, Some(identity()));
         assert_eq!(request.ports, Some(port_forwards(&spec.ports)));
         assert_eq!(request.env, Some(env_vars(spec.env)));
-    }
-
-    #[test]
-    fn existing_start_request_carries_the_root_disk_size() {
-        let mut spec = firebrick_spec::default_spec("dev".to_string());
-        spec.volumes.root = "32 GiB".to_string();
-
-        let request = existing_start_request(&spec, Path::new("/home/user/project"), None);
-
         assert_eq!(
-            request.volumes.map(|volumes| volumes.root).as_deref(),
-            Some("32 GiB")
+            request.volumes,
+            Some(SandboxVolumes {
+                root: "32 GiB".to_string(),
+                ..Default::default()
+            })
         );
     }
 

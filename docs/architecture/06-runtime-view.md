@@ -853,12 +853,14 @@ compares the requested size with the one in the sandbox's config
   the error, which fbk prints.
 
 A disk of the requested size is left alone: microsandbox refuses a request for
-the size a disk already has. `UpdateNetwork` keeps the disk, because it
-recreates the sandbox from a snapshot of it. microsandbox records a disk
-restored from a snapshot without a size, which reads as 4 GiB, so fbkd records
-the old size on the recreated sandbox with `modify().root_disk_size(..)` and
-`.next_start()`, and `UpgradeSandbox` gives the new root filesystem the old
-size, or the default when that is larger.
+the size a disk already has. A request without a root size, such as the one of
+`fbk start <name>`, which has no spec to read it from, keeps the disk at any
+size and gets no notice; only a new sandbox gets the default size.
+`UpdateNetwork` keeps the disk, because it recreates the sandbox from a snapshot
+of it. microsandbox records a disk restored from a snapshot without a size,
+which reads as 4 GiB, so fbkd records the old size on the recreated sandbox with
+`modify().root_disk_size(..)` and `.next_start()`, and `UpgradeSandbox` gives
+the new root filesystem the old size, or the default when that is larger.
 
 ### Forwarding ports
 

@@ -35,7 +35,7 @@ pub(super) struct ParsedStart {
     ports: Option<Vec<PortMapping>>,
     mounts: Vec<MountSpec>,
     env: Option<BTreeMap<String, String>>,
-    root_disk_mib: u32,
+    root_disk_mib: Option<u32>,
 }
 
 impl ParsedStart {
@@ -79,17 +79,17 @@ pub(super) fn start_sandbox_from<'a>(
     }
 }
 
-/// Reads the root disk size of a request in MiB, using the default for a missing or empty size
-/// and failing with `InvalidArgument` on a size that
-/// [`firebrick_spec::parse_root_disk_mib`] refuses.
-fn root_disk_mib(request: &StartSandboxRequest) -> Result<u32, Status> {
+/// Reads the root disk size of a request in MiB, or `None` for a missing or empty size, and fails
+/// with `InvalidArgument` on a size that [`firebrick_spec::parse_root_disk_mib`] refuses.
+fn root_disk_mib(request: &StartSandboxRequest) -> Result<Option<u32>, Status> {
     match request
         .volumes
         .as_ref()
         .map(|volumes| volumes.root.as_str())
     {
-        None | Some("") => Ok(firebrick_spec::DEFAULT_ROOT_DISK_MIB),
+        None | Some("") => Ok(None),
         Some(size) => firebrick_spec::parse_root_disk_mib(size)
+            .map(Some)
             .map_err(|err| Status::invalid_argument(format!("volumes.root: {err}"))),
     }
 }
@@ -993,8 +993,12 @@ mod tests {
     }
 
     #[test]
-    fn start_reads_the_root_disk_size_or_the_default() {
-        let cases = [(Some("32 GiB"), 32768), (Some(""), 16384), (None, 16384)];
+    fn start_reads_the_root_disk_size_or_none() {
+        let cases = [
+            (Some("32 GiB"), Some(32768)),
+            (Some(""), None),
+            (None, None),
+        ];
 
         for (root, expected) in cases {
             let request = root_disk_request(root);
