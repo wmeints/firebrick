@@ -289,10 +289,11 @@ time, and the `env` and a larger root disk every time the sandbox starts (see
 [Setting environment variables](#setting-environment-variables) and
 [Growing the root disk](#growing-the-root-disk)). Like `fbk run`, the CLI first
 checks the status of the sandbox: it waits for a starting one (max 120s), fails
-for a stopping or paused one, and sends `StartSandbox` with the spec's ports for
-a running, stopped or crashed one. The daemon's `StartSandbox` is idempotent as
-well: it returns without starting a sandbox that is already running or starting,
-and treats a start that loses a race with another start as a success.
+for a stopping or paused one, and sends `StartSandbox` with the spec's ports,
+`env` and `volumes.root` for a running, stopped or crashed one. The daemon's
+`StartSandbox` is idempotent as well: it returns without starting a sandbox that
+is already running or starting, and treats a start that loses a race with
+another start as a success.
 
 The daemon parses the `network` rules of every `StartSandbox` and rejects an
 invalid one with `INVALID_ARGUMENT` before it looks up the sandbox. When it
