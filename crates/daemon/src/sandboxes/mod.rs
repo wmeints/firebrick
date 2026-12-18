@@ -218,6 +218,12 @@ impl SandboxInfo {
     }
 }
 
+/// Appends the sandboxes microsandbox can't read to the listed ones, with an unknown status.
+fn with_unreadable(mut listed: Vec<SandboxInfo>, unreadable: Vec<String>) -> Vec<SandboxInfo> {
+    listed.extend(unreadable.into_iter().map(SandboxInfo::unreadable));
+    listed
+}
+
 /// Returns the image reference a sandbox was created from: its image label, or the OCI
 /// reference of its root filesystem for a sandbox created before the label existed.
 fn recorded_image(labels: &BTreeMap<String, String>, rootfs: &RootfsSource) -> Option<String> {
@@ -423,7 +429,10 @@ impl SandboxManager {
     /// Listens for the network logs and clipboards of the sandboxes that have their routes,
     /// running or not. Used when the daemon starts.
     pub async fn restore_listeners(&self) {
-        let sandboxes = match list_all_sandboxes().await {
+        let sandboxes = match list_readable_sandboxes()
+            .await
+            .map(|listing| listing.sandboxes)
+        {
             Ok(sandboxes) => sandboxes,
             Err(err) => {
                 tracing::warn!("failed to restore network logs and clipboards: {err}");
@@ -608,8 +617,7 @@ impl SandboxManager {
             sandboxes.extend(listed_info(&sb).await?);
         }
 
-        sandboxes.extend(listing.unreadable.into_iter().map(SandboxInfo::unreadable));
-        Ok(sandboxes)
+        Ok(with_unreadable(sandboxes, listing.unreadable))
     }
     /// Connects to the running sandbox with the name and starts its URL relay.
     pub async fn connect(&self, name: &str) -> Result<Sandbox, SandboxError> {
@@ -1038,6 +1046,21 @@ mod tests {
     use crate::guest::open::HostOpener;
     use crate::secrets::Secret;
     use std::path::Path;
+
+    #[test]
+    fn unreadable_sandboxes_are_listed_after_the_others_with_an_unknown_status() {
+        let listed = SandboxInfo {
+            status: Some(SandboxStatus::Running),
+            ..SandboxInfo::unreadable("listed".into())
+        };
+
+        let infos = with_unreadable(vec![listed.clone()], vec!["stale".into()]);
+
+        assert_eq!(infos, [listed, SandboxInfo::unreadable("stale".into())]);
+        assert_eq!(infos[1].name, "stale");
+        assert_eq!(infos[1].status, None);
+        assert_eq!(infos[1].hostname, None);
+    }
 
     /// Returns the host path as an absolute path of the platform: unchanged on Unix, and on the
     /// `C:` drive on Windows, where a path without a drive isn't absolute.

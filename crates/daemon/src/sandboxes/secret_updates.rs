@@ -3,7 +3,7 @@
 //! environment variable share a name.
 
 use super::error::SandboxError;
-use super::status::{get_sandbox, list_all_sandboxes};
+use super::status::{get_sandbox, list_readable_sandboxes};
 use super::{NewSecret, SandboxManager, StartSandbox, sets_variable};
 use crate::secrets::{self, Secret};
 use crate::ssh;
@@ -165,12 +165,14 @@ impl SandboxManager {
         }
     }
     /// Returns the firebrick sandboxes a global secret with the name goes to: the ones without
-    /// a sandbox-scoped secret with that name.
+    /// a sandbox-scoped secret with that name. Leaves out the ones microsandbox can't read:
+    /// adding the secret reports them as failed, so they never get it.
     async fn unscoped_sandboxes(&self, name: &str) -> Result<Vec<SandboxRecord>, SandboxError> {
         let overridden = self.overriding_sandboxes(name)?;
 
-        Ok(list_all_sandboxes()
+        Ok(list_readable_sandboxes()
             .await?
+            .sandboxes
             .into_iter()
             .filter(|handle| ssh::hostname_of(handle).is_some())
             .filter(|handle| !overridden.contains(handle.name()))
@@ -279,14 +281,16 @@ impl fmt::Display for SecretChange<'_> {
 }
 
 /// Applies a secret change to every sandbox firebrick created, which are the ones with a host
-/// name, except the `skipped` ones. Returns the names of the sandboxes the change failed for.
+/// name, except the `skipped` ones. Returns the names of the sandboxes the change failed for,
+/// including the ones microsandbox can't read, whose host name isn't known.
 async fn update_firebrick_sandboxes(
     change: SecretChange<'_>,
     skipped: &HashSet<String>,
 ) -> Result<Vec<String>, SandboxError> {
-    let mut failed = vec![];
+    let listing = list_readable_sandboxes().await?;
+    let mut failed = unreached(listing.unreadable, skipped);
 
-    for handle in list_all_sandboxes().await? {
+    for handle in listing.sandboxes {
         if ssh::hostname_of(&handle).is_none() || skipped.contains(handle.name()) {
             continue;
         }
@@ -295,6 +299,18 @@ async fn update_firebrick_sandboxes(
     }
 
     Ok(failed)
+}
+
+/// Returns the unreadable sandboxes a secret change can't reach, without the `skipped` ones.
+fn unreached(unreadable: Vec<String>, skipped: &HashSet<String>) -> Vec<String> {
+    for name in &unreadable {
+        tracing::warn!("can't change the secrets of sandbox {name}: microsandbox can't read it");
+    }
+
+    unreadable
+        .into_iter()
+        .filter(|name| !skipped.contains(name))
+        .collect()
 }
 
 /// Applies a secret change to one sandbox. Returns its name when the change failed.
@@ -359,5 +375,14 @@ mod tests {
             ensure_secret_exists(&[scoped], "X", None),
             Err(SandboxError::NotFound("secret X doesn't exist".into()))
         );
+    }
+
+    #[test]
+    fn unreadable_sandboxes_are_unreached_unless_skipped() {
+        let skipped = HashSet::from(["scoped".to_string()]);
+
+        let unreached = unreached(vec!["stale".into(), "scoped".into()], &skipped);
+
+        assert_eq!(unreached, ["stale"]);
     }
 }

@@ -6,7 +6,7 @@ use super::error::{SandboxError, create_error};
 use super::root_disk;
 use super::settings::{SandboxSettings, sandbox_image};
 use super::status::{
-    UPDATING_NETWORK, UPGRADING, get_sandbox, is_live, list_all_sandboxes, refuse_paused,
+    UPDATING_NETWORK, UPGRADING, get_sandbox, is_live, list_readable_sandboxes, refuse_paused,
     stop_or_kill,
 };
 use super::{
@@ -143,7 +143,10 @@ impl SandboxManager {
     /// was killed during a pull, logging a warning when they can't be listed. Used when the
     /// daemon starts, so only the probes of other processes are removed.
     pub async fn remove_stale_probes(&self) {
-        let sandboxes = match list_all_sandboxes().await {
+        let sandboxes = match list_readable_sandboxes()
+            .await
+            .map(|listing| listing.sandboxes)
+        {
             Ok(sandboxes) => sandboxes,
             Err(err) => {
                 tracing::warn!("failed to remove stale upgrade probes: {err}");

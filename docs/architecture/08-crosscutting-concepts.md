@@ -47,17 +47,24 @@ reads a page of them, so a sandbox that another process removes in between fails
 the whole listing with `SandboxNotFound`. `sandboxes::list_all` then starts the
 listing over, up to five times, before `fbkd` reports the error.
 
-A sandbox whose runtime state microsandbox can't check fails the whole listing
-as well. On Windows that happens when the recorded PID of a stopped sandbox now
-belongs to a process the user may not open, such as a system service: the check
-fails with `PermissionDenied`
+On Windows, a stopped sandbox whose recorded PID now belongs to a process the
+user may not open, such as a system service, fails the whole listing with
+`PermissionDenied`
 ([microsandbox#2411](https://github.com/superradcompany/microsandbox/issues/2411)).
-When the listing fails for another reason than a missing sandbox,
-`sandboxes::list_all` reads the names from microsandbox's sandboxes directory
-and gets each sandbox by name. It logs the error of each sandbox that fails,
-with its name, and leaves it out, so the other sandboxes stay usable: SSH
-config, port forwards and network logs. `fbk ls` lists such a sandbox with an
-unknown status.
+On that error only, `sandboxes::list_all` reads the names from microsandbox's
+sandboxes directory and gets each sandbox by name. It logs the error of each
+sandbox that fails, with its name. Any other error, or a sandboxes directory it
+can't read, fails the listing as before. What happens to an unreadable sandbox
+depends on the caller:
+
+- `fbk ls` lists it with an unknown status.
+- The startup tasks that restore port forwards, network logs, clipboards and DNS
+  servers, and remove stale upgrade probes, skip it and handle the others.
+- A secret change reports it as failed, so a removed secret stays in the store
+  until the removal can reach every sandbox.
+- The SSH config, the editors' settings and the choice of a new sandbox's host
+  name need every sandbox: the sync leaves the files as they are, and creating a
+  sandbox fails with `FailedPrecondition` naming the unreadable one.
 
 The `vm-tests` in `crates/daemon/tests/grpc.rs` run the daemon in-process and
 install a `tracing` subscriber that writes through libtest's output capture, at

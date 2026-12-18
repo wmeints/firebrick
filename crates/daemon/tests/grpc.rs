@@ -712,6 +712,12 @@ async fn get_sandbox_returns_name_status_workspace_path_and_image() {
     assert_eq!(sandbox.image, TEST_IMAGE);
     // The test image isn't a firebrick-base image, so it's never outdated.
     assert_eq!(sandbox.upgrade_image, "");
+    // When microsandbox can't list the sandboxes, fbkd reads their names from these
+    // directories (#352).
+    assert!(
+        owned_volumes_dir(name).parent().unwrap().is_dir(),
+        "microsandbox keeps no directory named after the sandbox"
+    );
 
     stop_sandbox(&mut client, name).await;
 
