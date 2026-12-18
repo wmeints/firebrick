@@ -18,6 +18,8 @@ $root = Split-Path -Parent $PSScriptRoot
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $env:MSB_EMBED_ARTIFACTS_DIR = Join-Path $root 'target/firebrick-runtime'
 $env:MSB_HOME = '/tmp/firebrick-msb-kernel'
+# Cargo's [env] doesn't reach the test binaries this script runs itself.
+$env:MSB_SECRET_STORE = 'file'
 
 $build = cargo test --manifest-path "$root/Cargo.toml" -p firebrick-daemon `
     --features vm-tests --no-run --message-format=json-render-diagnostics

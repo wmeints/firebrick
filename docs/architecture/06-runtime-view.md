@@ -332,6 +332,11 @@ tried again at the next check, and one that was recreated or restarted gets them
 again. When the host's servers can't be read, the sandboxes keep theirs. It only
 touches sandboxes with the `firebrick.dns` label, whose policy allows DNS to any
 server ([ADR 0066](decisions/0066-point-the-guest-at-the-host-dns-servers.md)).
+When the host has no such server, for example when its only DNS server is a
+router's IPv6 link-local address such as `fe80::1%en0`, the guest only lists the
+gateway, and microsandbox forwards its queries to that server with the interface
+scope
+([ADR 0073](decisions/0073-move-to-microsandbox-0-8-5-and-keep-its-secrets-in-its-file-store.md)).
 
 With `enabled: false`, the daemon still validates the rules but creates the
 sandbox without a network device, through microsandbox's `disable_network()`.

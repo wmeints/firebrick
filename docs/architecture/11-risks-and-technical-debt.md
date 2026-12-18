@@ -24,9 +24,12 @@ and trust boundaries these risks belong to.
   connections on Windows. `fbkd` only checks for an existing listener before it
   binds.
 - **Secrets in plaintext at rest:** the secret values are stored in plaintext in
-  `secrets.yml` and in microsandbox's database, readable by every process that
-  runs as the user. When the host may be compromised, rotate the secrets at
-  their issuers ([ADR 0004](decisions/0004-store-secrets-in-a-private-file.md)).
+  `secrets.yml` and in microsandbox's file store, `$MSB_HOME/secrets/managed/`,
+  readable by every process that runs as the user. Sandboxes created before
+  microsandbox 0.8.5 keep theirs in microsandbox's database instead. When the
+  host may be compromised, rotate the secrets at their issuers
+  ([ADR 0004](decisions/0004-store-secrets-in-a-private-file.md),
+  [ADR 0073](decisions/0073-move-to-microsandbox-0-8-5-and-keep-its-secrets-in-its-file-store.md)).
 - **Secret values on the command line:** `fbk secret set NAME VALUE` takes the
   value as an argument, so it shows in process listings and the shell history.
   The help text recommends `--from-stdin`, which reads the value from stdin

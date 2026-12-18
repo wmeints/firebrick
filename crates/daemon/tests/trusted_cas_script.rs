@@ -5,7 +5,6 @@
 //! are shell scripts, so the tests run on Unix only.
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -20,6 +19,21 @@ const VERIFY_OPTIONS: usize = 7;
 /// A PEM block that the script splits like a certificate; only `openssl` reads its body.
 fn pem(body: &str) -> String {
     format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n")
+}
+
+/// Writes an executable file with the content.
+///
+/// A child shell writes it, so this process never holds a file descriptor open for writing on
+/// it. Otherwise a test that forks at the same time could pass that descriptor to its child until
+/// the child execs, and running the file would fail with "Text file busy".
+fn write_executable(path: &Path, content: &str) {
+    let written = Command::new("/bin/sh")
+        .args(["-c", r#"printf '%s' "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .arg(content)
+        .status()
+        .unwrap();
+    assert!(written.success(), "writing {} failed", path.display());
 }
 
 /// The files of one run of the script: a system bundle with `SYS1` and `SYS2`, the host's roots
@@ -37,7 +51,6 @@ impl Guest {
             ("system.crt", pem("SYS1") + &pem("SYS2")),
             ("host-cas.pem", pem("HOST1")),
             ("ca.pem", pem("CA1")),
-            ("bin/openssl", format!("#!/bin/sh\n{openssl}\n")),
         ];
         std::fs::create_dir_all(guest.path("bin")).unwrap();
         std::fs::create_dir_all(guest.path("certs")).unwrap();
@@ -45,8 +58,10 @@ impl Guest {
         for (name, content) in files {
             std::fs::write(guest.path(name), content).unwrap();
         }
-        let permissions = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(guest.path("bin/openssl"), permissions).unwrap();
+        write_executable(
+            &guest.path("bin/openssl"),
+            &format!("#!/bin/sh\n{openssl}\n"),
+        );
 
         guest
     }

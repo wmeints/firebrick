@@ -11,7 +11,6 @@
 use firebrick_daemon::guest::clipboard::{
     Cause, Desktop, HostClipboard, HostError, HostTools, Kind,
 };
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -24,13 +23,21 @@ const WL_PASTE: &str = r#"case "$*" in
 esac"#;
 
 /// Writes the stub tools, shell scripts with the bodies, into a new directory.
+///
+/// A child shell writes each stub, so this process never holds a file descriptor open for
+/// writing on it. Otherwise a test that forks at the same time could pass that descriptor to its
+/// child until the child execs, and running the stub would fail with "Text file busy".
 fn stubs(tools: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
 
     for (name, body) in tools {
-        let path = dir.path().join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$2" > "$1" && chmod 755 "$1""#, "sh"])
+            .arg(dir.path().join(name))
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status()
+            .unwrap();
+        assert!(written.success(), "writing the stub {name} failed");
     }
 
     dir

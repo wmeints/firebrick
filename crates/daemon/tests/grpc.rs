@@ -3886,9 +3886,17 @@ async fn network_snapshots(name: &str) -> Vec<Checkpoint> {
 
 /// Returns the snapshot groups that updating the sandbox's network rules or upgrading it left
 /// behind. Each recreate captures into a group of its own, named like its snapshot.
+///
+/// `Snapshot::list` opens every group in the shared microsandbox home, and fails when a test
+/// running in parallel removes one of its own groups in the meantime, so a group that vanished
+/// lists again.
 async fn network_snapshot_groups(name: &str) -> Vec<Snapshot> {
-    Snapshot::list()
-        .await
+    let groups = match Snapshot::list().await {
+        Err(MicrosandboxError::SnapshotNotFound(_)) => Snapshot::list().await,
+        listed => listed,
+    };
+
+    groups
         .expect("failed to list snapshot groups")
         .into_iter()
         .filter(|group| is_recreate_snapshot(name, group.name()))
