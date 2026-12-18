@@ -67,7 +67,7 @@ and
 
 With the network policy enforced, `mise use` or `mise install` of a tool such as
 `uv` fails while it verifies the download, even with the `mise` and `github`
-presets that an older `fbk` applied:
+presets applied before the `mise` preset included `tuf-repo-cdn.sigstore.dev`:
 
 ```text
 mise ERROR Failed to install aqua:astral-sh/uv@latest: GitHub artifact attestations verification failed: ... Trust root error: TUF error: TUF repository load failed: transport error: timestamp.json not found

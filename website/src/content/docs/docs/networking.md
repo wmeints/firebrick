@@ -275,7 +275,9 @@ network presets show` to list the presets and their rules:
 - The presets are built into `fbk`, so nobody can change them by editing a file.
 - `.firebrick.yml` gets the rules, not the preset names. Afterwards they're
   ordinary `allow` rules: remove them from the file, or narrow them with `fbk
-  network deny`, like any other rule. Applying a preset again changes nothing.
+  network deny`, like any other rule. Applying a preset again adds only the
+  rules the file doesn't have yet, such as a rule a newer `fbk` added to the
+  preset.
 - `apply` doesn't turn on enforcement; run `fbk network policy enable` for that.
 - Many tools download releases from GitHub, so add `github` along with the
   toolchain preset. Like every domain rule, the presets only allow HTTP and
