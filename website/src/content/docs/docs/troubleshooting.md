@@ -67,7 +67,7 @@ and
 
 With the network policy enforced, `mise use` or `mise install` of a tool such as
 `uv` fails while it verifies the download, even with the `mise` and `github`
-presets applied:
+presets that an older `fbk` applied:
 
 ```text
 mise ERROR Failed to install aqua:astral-sh/uv@latest: GitHub artifact attestations verification failed: ... Trust root error: TUF error: TUF repository load failed: transport error: timestamp.json not found
@@ -75,7 +75,14 @@ mise ERROR Failed to install aqua:astral-sh/uv@latest: GitHub artifact attestati
 
 mise checks the tool's GitHub attestations against Sigstore's trust root, which
 it downloads from `tuf-repo-cdn.sigstore.dev`. `fbk network log` shows that host
-as denied. Allow it, and install the tool again:
+as denied. `.firebrick.yml` keeps the rules a preset had when you applied it, so
+apply the `mise` preset again to add the host, and install the tool again:
+
+```sh
+fbk network presets apply mise
+```
+
+Or allow just that host:
 
 ```sh
 fbk network allow tuf-repo-cdn.sigstore.dev

@@ -94,10 +94,10 @@ Keep in mind that:
 With the network policy enforced, the sandbox needs three groups of hosts:
 
 1. **The hosts the server is installed from.** The presets cover the common
-   ones: `mise` covers mise's version index, `github` the GitHub releases that
-   most mise tools download from, `node` npm for `npx`, and `python` PyPI and
-   Astral for `uvx`. mise also checks the GitHub attestations of tools such as
-   `uv`, which needs `tuf-repo-cdn.sigstore.dev`.
+   ones: `mise` covers mise's version index and the Sigstore host it checks the
+   GitHub attestations of tools such as `uv` against, `github` the GitHub
+   releases that most mise tools download from, `node` npm for `npx`, and
+   `python` PyPI and Astral for `uvx`.
 2. **The server's API**, which you allow with `fbk network allow`. A secret's
    allowed hosts must be allowed by the network rules too.
 3. **The login page**, for a server with an OAuth login. Firebrick only opens a

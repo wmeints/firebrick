@@ -269,7 +269,7 @@ network presets show` to list the presets and their rules:
 | `rust`      | `*.crates.io`, `*.rust-lang.org`, `*.rustup.rs`, `docs.rs`                                                                                   |
 | `go`        | `*.golang.org`, `*.go.dev`, `dl.google.com`                                                                                                  |
 | `python`    | `*.pypi.org`, `*.pythonhosted.org`, `*.python.org`, `*.astral.sh`, `*.anaconda.org`, `repo.anaconda.com`                                     |
-| `mise`      | `*.jdx.dev`, `mise.run`                                                                                                                      |
+| `mise`      | `*.jdx.dev`, `mise.run`, `tuf-repo-cdn.sigstore.dev`                                                                                         |
 | `ruby`      | `*.rubygems.org`, `*.ruby-lang.org`                                                                                                          |
 
 - The presets are built into `fbk`, so nobody can change them by editing a file.

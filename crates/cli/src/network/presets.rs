@@ -115,7 +115,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "mise",
-        rules: &["*.jdx.dev", "mise.run"],
+        rules: &["*.jdx.dev", "mise.run", "tuf-repo-cdn.sigstore.dev"],
     },
     Preset {
         name: "ruby",
