@@ -269,13 +269,15 @@ network presets show` to list the presets and their rules:
 | `rust`      | `*.crates.io`, `*.rust-lang.org`, `*.rustup.rs`, `docs.rs`                                                                                   |
 | `go`        | `*.golang.org`, `*.go.dev`, `dl.google.com`                                                                                                  |
 | `python`    | `*.pypi.org`, `*.pythonhosted.org`, `*.python.org`, `*.astral.sh`, `*.anaconda.org`, `repo.anaconda.com`                                     |
-| `mise`      | `*.jdx.dev`, `mise.run`                                                                                                                      |
+| `mise`      | `*.jdx.dev`, `mise.run`, `tuf-repo-cdn.sigstore.dev`                                                                                         |
 | `ruby`      | `*.rubygems.org`, `*.ruby-lang.org`                                                                                                          |
 
 - The presets are built into `fbk`, so nobody can change them by editing a file.
 - `.firebrick.yml` gets the rules, not the preset names. Afterwards they're
   ordinary `allow` rules: remove them from the file, or narrow them with `fbk
-  network deny`, like any other rule. Applying a preset again changes nothing.
+  network deny`, like any other rule. Applying a preset again adds the rules the
+  file doesn't allow yet, such as a rule a newer `fbk` added to the preset, and
+  moves any of its rules you denied back to `allow`.
 - `apply` doesn't turn on enforcement; run `fbk network policy enable` for that.
 - Many tools download releases from GitHub, so add `github` along with the
   toolchain preset. Like every domain rule, the presets only allow HTTP and
