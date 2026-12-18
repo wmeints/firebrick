@@ -33,8 +33,9 @@ and trust boundaries these risks belong to.
 - **libdbus-sys comes from git:** the release builds patch `libdbus-sys` to an
   unreleased upstream commit, so libdbus polls instead of smashing its stack
   when a D-Bus socket gets a descriptor of 1024 or higher. An `fbkd` installed
-  with `cargo install` doesn't get the patch and keeps the bug. Drop the patch
-  once a `libdbus-sys` release after 0.2.7 has the fix
+  from crates.io (`cargo install firebrick-daemon`) doesn't get the patch and
+  keeps the bug. Drop the patch once a `libdbus-sys` release after 0.2.7 has the
+  fix
   ([ADR 0074](decisions/0074-patch-libdbus-sys-to-build-libdbus-with-poll.md)).
 - **Secret values on the command line:** `fbk secret set NAME VALUE` takes the
   value as an argument, so it shows in process listings and the shell history.

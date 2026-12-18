@@ -2230,6 +2230,7 @@ dependencies = [
  "microsandbox",
  "microsandbox-image",
  "microsandbox-network",
+ "nix 0.31.4",
  "oci-client",
  "rcgen",
  "russh",

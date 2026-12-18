@@ -46,5 +46,6 @@ session bus, and fails when the child aborts.
   freedesktop.org's GitLab instead of crates.io, and `cargo audit` can't match
   advisories against a git source.
 - `[patch]` doesn't reach the crates published to crates.io, so an `fbkd` built
-  with `cargo install` still links 0.2.7 and keeps the bug.
+  from crates.io (`cargo install firebrick-daemon`) still links 0.2.7 and keeps
+  the bug.
 - Drop the patch once a `libdbus-sys` release after 0.2.7 has the fix.
