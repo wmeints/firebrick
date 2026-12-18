@@ -67,6 +67,8 @@ pub struct Resources {
     pub memory_mib: u32,
     /// Size of the Docker volume in MiB.
     pub docker_volume_mib: u32,
+    /// How much the sandbox may add to its workspace, in MiB.
+    pub workspace_quota_mib: u32,
 }
 
 /// A secret to store, and the sandbox it belongs to. It has no `Debug`, so its value can't end

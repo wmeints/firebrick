@@ -444,13 +444,8 @@ pub(super) fn sandbox_resources(request: &StartSandboxRequest) -> Result<Resourc
             memory: defaults.memory,
         }
     });
-    let docker_volume = request
-        .volumes
-        .as_ref()
-        .map(|volumes| volumes.docker.clone())
-        .filter(|size| !size.is_empty())
-        .unwrap_or_else(|| VolumesSpec::default().docker);
-
+    let volumes = request.volumes.as_ref();
+    let defaults = VolumesSpec::default();
     let cpus = u8::try_from(resources.cpu)
         .ok()
         .filter(|cpus| *cpus > 0)
@@ -459,8 +454,18 @@ pub(super) fn sandbox_resources(request: &StartSandboxRequest) -> Result<Resourc
     Ok(Resources {
         cpus,
         memory_mib: parse_size_mib(&resources.memory)?,
-        docker_volume_mib: parse_size_mib(&docker_volume)?,
+        docker_volume_mib: volume_mib(volumes.map(|v| v.docker.as_str()), defaults.docker)?,
+        workspace_quota_mib: volume_mib(volumes.map(|v| v.workspace.as_str()), defaults.workspace)?,
     })
+}
+
+/// Parses a requested volume size into MiB, using `default` for a missing or empty size.
+fn volume_mib(requested: Option<&str>, default: String) -> Result<u32, SandboxError> {
+    parse_size_mib(
+        requested
+            .filter(|size| !size.is_empty())
+            .unwrap_or(&default),
+    )
 }
 
 /// Parses a requested size into MiB, reporting a bad size as an invalid argument.
@@ -1039,25 +1044,37 @@ mod tests {
 
     #[test]
     fn sandbox_resources_converts_the_request_or_falls_back_to_defaults() {
-        let resources = |cpus, memory_mib, docker_volume_mib| Resources {
+        let resources = |cpus, memory_mib, docker_volume_mib, workspace_quota_mib| Resources {
             cpus,
             memory_mib,
             docker_volume_mib,
+            workspace_quota_mib,
+        };
+        let workspace_request = StartSandboxRequest {
+            volumes: Some(SandboxVolumes {
+                workspace: "64 GiB".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
         };
         let cases = [
             (
                 resources_request(4, "8 GiB", Some("40 GiB")),
-                resources(4, 8192, 40960),
+                resources(4, 8192, 40960, 4096),
             ),
             (
                 resources_request(4, "8 GiB", None),
-                resources(4, 8192, 20480),
+                resources(4, 8192, 20480, 4096),
             ),
             (
                 resources_request(4, "8 GiB", Some("")),
-                resources(4, 8192, 20480),
+                resources(4, 8192, 20480, 4096),
             ),
-            (StartSandboxRequest::default(), resources(2, 4096, 20480)),
+            (
+                StartSandboxRequest::default(),
+                resources(2, 4096, 20480, 4096),
+            ),
+            (workspace_request, resources(2, 4096, 20480, 65536)),
         ];
 
         for (request, expected) in cases {

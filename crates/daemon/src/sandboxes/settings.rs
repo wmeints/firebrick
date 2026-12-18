@@ -94,6 +94,7 @@ impl SandboxSettings {
                 cpus: spec.resources.cpus,
                 memory_mib: spec.resources.memory_mib,
                 docker_volume_mib: docker_volume_mib(&spec.mounts),
+                workspace_quota_mib: workspace_quota_mib(&spec.mounts, workdir),
             },
             root_disk_mib,
         })
@@ -148,7 +149,11 @@ impl SandboxSettings {
             // Nothing reads the metrics, and on macOS the sampler costs about 10% of a host core
             // per idle sandbox: every second it calls mincore over all guest memory (ADR 0060).
             .disable_metrics_sample();
-        let builder = with_workspace(builder, self.workspace.as_ref());
+        let builder = with_workspace(
+            builder,
+            self.workspace.as_ref(),
+            self.resources.workspace_quota_mib,
+        );
         let builder = with_mounts(builder, &self.mounts);
         let builder = env::with_env(builder, &self.env);
         let builder = ssh::with_login_shell(builder);
@@ -197,6 +202,26 @@ pub(super) fn docker_volume_mib(mounts: &[VolumeMount]) -> u32 {
             _ => None,
         })
         .unwrap_or_else(default_docker_volume_mib)
+}
+
+/// Returns the write quota of the workspace bind mount at `workdir`, or microsandbox's default
+/// for bind mounts when it has none.
+pub(super) fn workspace_quota_mib(mounts: &[VolumeMount], workdir: Option<&str>) -> u32 {
+    mounts
+        .iter()
+        .find_map(|mount| match mount {
+            VolumeMount::Bind {
+                guest, quota_mib, ..
+            } if Some(guest.as_str()) == workdir => *quota_mib,
+            _ => None,
+        })
+        .unwrap_or_else(default_workspace_quota_mib)
+}
+
+/// Returns the default write quota of the workspace in MiB.
+fn default_workspace_quota_mib() -> u32 {
+    // The default size is a constant that parses; 4 GiB matches it should that ever change.
+    firebrick_spec::parse_size_mib(&VolumesSpec::default().workspace).unwrap_or(4 * 1024)
 }
 
 /// Returns the default size of the Docker disk in MiB.
@@ -261,7 +286,12 @@ fn new_sandbox_labels(request: StartSandbox<'_>, hostname: &str) -> BTreeMap<Str
 
 /// Mounts the workspace read/write and makes it the working directory. Mirror propagates guest
 /// chmod changes to the host files, and the agent user (1000:1000) owns the mount in the guest.
-fn with_workspace(builder: SandboxBuilder, workspace: Option<&Workspace>) -> SandboxBuilder {
+/// The guest may add up to `quota_mib` to it; without a quota microsandbox allows 4 GiB.
+fn with_workspace(
+    builder: SandboxBuilder,
+    workspace: Option<&Workspace>,
+    quota_mib: u32,
+) -> SandboxBuilder {
     let Some(workspace) = workspace else {
         return builder;
     };
@@ -271,6 +301,7 @@ fn with_workspace(builder: SandboxBuilder, workspace: Option<&Workspace>) -> San
             m.bind(&workspace.host)
                 .host_permissions(HostPermissions::Mirror)
                 .owner(1000, 1000)
+                .quota(quota_mib)
         })
         .workdir(&workspace.guest)
 }
@@ -456,6 +487,7 @@ mod tests {
             cpus: 1,
             memory_mib: 512,
             docker_volume_mib: 1024,
+            workspace_quota_mib: 4 * 1024,
         };
 
         new_sandbox_settings(request, "/workspaces/project", "project.fbk", resources)
@@ -561,6 +593,59 @@ mod tests {
                 "{image:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn new_sandbox_gets_the_requested_workspace_quota() {
+        let mut settings = new_settings("", false);
+        settings.resources.workspace_quota_mib = 8 * 1024;
+
+        let spec = built_spec(&settings).await;
+        let quota = spec.mounts.iter().find_map(|mount| match mount {
+            VolumeMount::Bind {
+                guest, quota_mib, ..
+            } if guest == "/workspaces/project" => Some(*quota_mib),
+            _ => None,
+        });
+
+        assert_eq!(quota, Some(Some(8 * 1024)));
+    }
+
+    /// Returns the mounts of a sandbox with a 1 GiB extra mount at `/data` and, when `quota_mib`
+    /// isn't `None`, a workspace at `/workspaces/project` with that quota, or no quota when it's
+    /// `Some(None)`.
+    async fn mounts_with(quota_mib: Option<Option<u32>>) -> Vec<VolumeMount> {
+        let builder = Sandbox::builder("dev")
+            .image("ubuntu:26.04")
+            .volume("/data", |m| m.bind(host("/home/user/data")).quota(1024));
+        let builder = match quota_mib {
+            Some(quota_mib) => builder.volume("/workspaces/project", |m| workspace(m, quota_mib)),
+            None => builder,
+        };
+
+        builder.build().await.unwrap().spec.mounts
+    }
+
+    /// Binds the workspace with the quota, or without one.
+    fn workspace(builder: MountBuilder, quota_mib: Option<u32>) -> MountBuilder {
+        let builder = builder.bind(host("/home/user/project"));
+
+        match quota_mib {
+            Some(mib) => builder.quota(mib),
+            None => builder,
+        }
+    }
+
+    /// Returns the workspace quota read back from the mounts of [`mounts_with`].
+    async fn read_back_quota(quota_mib: Option<Option<u32>>) -> u32 {
+        workspace_quota_mib(&mounts_with(quota_mib).await, Some("/workspaces/project"))
+    }
+
+    #[tokio::test]
+    async fn workspace_quota_reads_the_workspace_mount_or_falls_back_to_the_default() {
+        assert_eq!(read_back_quota(Some(Some(8 * 1024))).await, 8 * 1024);
+        assert_eq!(read_back_quota(Some(None)).await, 4 * 1024);
+        assert_eq!(read_back_quota(None).await, 4 * 1024);
     }
 
     #[test]
