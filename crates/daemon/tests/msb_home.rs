@@ -276,7 +276,9 @@ fn start_request(workspace: &Path) -> StartSandboxRequest {
 }
 
 /// Starts a sandbox through the daemon in `root` and checks that its state is in firebrick's
-/// microsandbox home.
+/// microsandbox home. The sandbox gets the stored secret: microsandbox resolves its reference in
+/// the secret store when it starts the VM and fails the start when it can't, so a running sandbox
+/// shows that the store also gives the secret back.
 async fn start_and_check(root: PathBuf, mut client: SandboxManagementServiceClient<Channel>) {
     let workspace = root.join("ws");
     std::fs::create_dir_all(&workspace).unwrap();

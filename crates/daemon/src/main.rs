@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 #[cfg(unix)]
 use std::fs::DirBuilder;
 use std::fs::File;
@@ -61,7 +62,7 @@ fn lock_daemon() -> Result<File> {
 /// processes microsandbox spawns for the VMs only inherit the environment, and resolve some
 /// paths, such as the TLS interception CA, from `MSB_HOME`.
 fn use_firebrick_msb_home() -> Result<()> {
-    if std::env::var_os("MSB_HOME").is_some_and(|home| !home.is_empty()) {
+    if !is_unset(std::env::var_os("MSB_HOME").as_deref()) {
         return Ok(());
     }
     let Some(home) = firebrick_utils::msb_home() else {
@@ -73,12 +74,7 @@ fn use_firebrick_msb_home() -> Result<()> {
     // Private, because the home holds the `msb` binary fbkd runs and the TLS interception CA.
     create_private_home(&home)
         .with_context(|| format!("failed to create the microsandbox home {}", home.display()))?;
-    // SAFETY: `main` calls this before it starts the Tokio runtime or the log writer, while the
-    // process has a single thread, so nothing reads or writes the environment concurrently.
-    // foxguard: ignore[rs/unsafe-block]
-    // HUMAN-APPROVED: edition 2024 marks `set_var` unsafe because other threads may read the
-    // environment at the same time; the process is still single-threaded here.
-    unsafe { std::env::set_var("MSB_HOME", &home) };
+    set_env("MSB_HOME", &home);
     Ok(())
 }
 
@@ -87,15 +83,25 @@ fn use_firebrick_msb_home() -> Result<()> {
 /// microsandbox uses by default. A daemon can't answer the keychain's access prompts, and the
 /// value is in firebrick's own secrets file anyway (ADR 0073).
 fn use_file_secret_store() {
-    if std::env::var_os("MSB_SECRET_STORE").is_some_and(|store| !store.is_empty()) {
-        return;
+    if is_unset(std::env::var_os("MSB_SECRET_STORE").as_deref()) {
+        set_env("MSB_SECRET_STORE", "file");
     }
+}
+
+/// Whether an environment variable with this value counts as unset, so `fbkd` may choose it.
+fn is_unset(value: Option<&OsStr>) -> bool {
+    value.is_none_or(OsStr::is_empty)
+}
+
+/// Sets an environment variable of the daemon process. Only `main` may call it, before it
+/// starts the Tokio runtime or the log writer.
+fn set_env(key: &str, value: impl AsRef<OsStr>) {
     // SAFETY: `main` calls this before it starts the Tokio runtime or the log writer, while the
     // process has a single thread, so nothing reads or writes the environment concurrently.
     // foxguard: ignore[rs/unsafe-block]
     // HUMAN-APPROVED: edition 2024 marks `set_var` unsafe because other threads may read the
     // environment at the same time; the process is still single-threaded here.
-    unsafe { std::env::set_var("MSB_SECRET_STORE", "file") };
+    unsafe { std::env::set_var(key, value) };
 }
 
 /// Creates the microsandbox home and the directories above it with mode `0700`.
@@ -136,6 +142,7 @@ async fn run(log_dir: &Path, secrets_path: PathBuf) -> Result<()> {
 
     tracing::info!(path = %log_dir.display(), "writing logs");
     tracing::info!(path = %msb_config.home().display(), "using microsandbox home");
+    log_secret_store();
     tracing::info!(path = %socket_path.display(), "listening");
     Ok(server::run(
         &socket_path,
@@ -143,6 +150,15 @@ async fn run(log_dir: &Path, secrets_path: PathBuf) -> Result<()> {
         Some(Arc::new(tls)),
     )
     .await?)
+}
+
+/// Logs which store microsandbox keeps the secrets of new sandboxes in and what chose it. A
+/// sandbox only finds its secrets in the store that held them when it was created.
+fn log_secret_store() {
+    match microsandbox::HostSecretStore::status() {
+        Ok(status) => tracing::info!(store = %status, "keeping sandbox secrets in"),
+        Err(err) => tracing::warn!("can't tell which store keeps sandbox secrets: {err}"),
+    }
 }
 
 /// Logs to stdout and to a daily log file in `log_dir`. Logs are written until the returned guard
@@ -165,6 +181,18 @@ mod tests {
     use clap::CommandFactory;
 
     use super::*;
+
+    #[test]
+    fn is_unset_only_for_a_missing_or_empty_value() {
+        for (value, unset) in [
+            (None, true),
+            (Some(""), true),
+            (Some("file"), false),
+            (Some("keyring"), false),
+        ] {
+            assert_eq!(is_unset(value.map(OsStr::new)), unset, "{value:?}");
+        }
+    }
 
     #[test]
     fn cli_is_valid() {

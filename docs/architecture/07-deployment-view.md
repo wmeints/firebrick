@@ -210,8 +210,11 @@ kernel in `/tmp/firebrick-msb` would otherwise swap the kernel under them.
   When `MSB_SECRET_STORE` is unset or empty, `fbkd` sets it to `file`, so they
   go to `secrets/` in the microsandbox home instead of the macOS keychain, the
   Linux kernel keyring or the Windows Credential Manager. The cargo `[env]` and
-  `scripts/vm-tests.ps1` do the same for the tests. See
-  [ADR 0073](decisions/0073-keep-microsandbox-secrets-in-its-file-store.md).
+  `scripts/vm-tests.ps1` do the same for the tests. The variable ranks above
+  `secrets.store` in the home's `config.json`, and a sandbox only finds its
+  secrets in the store that is active when it starts, so keep the store the same
+  for a home. `fbkd` logs the store it uses at startup. See
+  [ADR 0073](decisions/0073-move-to-microsandbox-0-8-5-and-keep-its-secrets-in-its-file-store.md).
 - Sandboxes that an earlier `fbkd` created in `~/.microsandbox` stay there.
   `fbkd` doesn't move or list them; remove them with `msb` if you want to.
 - `fbkd` compares the runtime in the microsandbox home with the embedded one
