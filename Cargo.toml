@@ -24,3 +24,10 @@ repository = "https://github.com/wmeints/firebrick"
 excessive_nesting = "warn"        # restriction, so off by default
 too_many_arguments = "warn"       # on by default; listed for clarity
 fn_params_excessive_bools = "warn"
+
+# libdbus-sys 0.2.7 builds the vendored libdbus without `HAVE_POLL`, so `_dbus_poll` falls back
+# to `select()` and smashes its stack once a D-Bus socket gets a descriptor of 1024 or higher
+# (#356). Upstream fixed it in diwic/dbus-rs#523 but hasn't released the fix yet; drop this patch
+# once a libdbus-sys release after 0.2.7 has it (ADR 0074).
+[patch.crates-io]
+libdbus-sys = { git = "https://github.com/diwic/dbus-rs", rev = "9f474f17017488c665ddaecc708c15b489a56360" }

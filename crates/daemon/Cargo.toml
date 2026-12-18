@@ -34,6 +34,11 @@ name = "host_tools"
 [[test]]
 name = "host_tools_windows"
 
+# Makes a D-Bus call while the process holds more than 1024 fds, in a child process; it boots
+# no VMs.
+[[test]]
+name = "dbus_high_fds"
+
 # Runs the trusted-CAs script on the host with a stub `openssl`; it boots no VMs.
 [[test]]
 name = "trusted_cas_script"
