@@ -34,6 +34,11 @@ name = "host_tools"
 [[test]]
 name = "host_tools_windows"
 
+# Makes a D-Bus call while the process holds more than 1024 fds, in a child process; it boots
+# no VMs.
+[[test]]
+name = "dbus_high_fds"
+
 # Runs the trusted-CAs script on the host with a stub `openssl`; it boots no VMs.
 [[test]]
 name = "trusted_cas_script"
@@ -93,3 +98,7 @@ tokio = { version = "1.53.2", features = ["test-util"] }
 # Canonical temp paths without the `\\?\` prefix on Windows, which microsandbox refuses in
 # mounts (ADR 0051).
 dunce = "1.0.5"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Raises the open-file limit in the `dbus_high_fds` test; the version the other crates use.
+nix = { version = "0.31.3", default-features = false, features = ["resource"] }
