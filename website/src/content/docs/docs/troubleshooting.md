@@ -63,6 +63,51 @@ See
 and
 [Installing with the network policy enforced](/docs/agents/#installing-with-the-network-policy-enforced).
 
+## mise can't verify the attestations of a tool
+
+With the network policy enforced, `mise use` or `mise install` of a tool such as
+`uv` fails while it verifies the download, even with the `mise` and `github`
+presets applied:
+
+```text
+mise ERROR Failed to install aqua:astral-sh/uv@latest: GitHub artifact attestations verification failed: ... Trust root error: TUF error: TUF repository load failed: transport error: timestamp.json not found
+```
+
+mise checks the tool's GitHub attestations against Sigstore's trust root, which
+it downloads from `tuf-repo-cdn.sigstore.dev`. `fbk network log` shows that host
+as denied. Allow it, and install the tool again:
+
+```sh
+fbk network allow tuf-repo-cdn.sigstore.dev
+```
+
+See
+[Installing with the network policy enforced](/docs/agents/#installing-with-the-network-policy-enforced).
+
+## fbk run fails with session failed to start
+
+`fbk run <command>` exits with:
+
+```text
+Error: code: 'Internal error', message: "session failed to start"
+```
+
+The command couldn't start in the sandbox. Most often it isn't installed there,
+for example an agent you installed with `mise use -g` before `fbk rm` or `fbk
+upgrade`, which delete the sandbox's disk. Check whether the sandbox has it:
+
+```sh
+fbk run -- bash -lc 'command -v claude'
+```
+
+When that prints nothing, install the command, or pin it in the project's
+`mise.toml` so every sandbox gets it. The `fbkd` log in
+`~/.local/state/firebrick/` has the reason, such as `spawn "claude": No such
+file or directory`.
+
+See [Installing an agent](/docs/agents/) and
+[Sandbox lifecycle](/docs/lifecycle/).
+
 ## A host port is already in use
 
 `fbk start` prints a warning, and the sandbox still starts without that forward:
