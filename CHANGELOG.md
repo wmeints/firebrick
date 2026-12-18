@@ -6,6 +6,36 @@ request, and the release workflow copies the section into the GitHub release,
 above the generated list of pull requests. Each section starts with a `##
 vX.Y.Z - YYYY-MM-DD` heading.
 
+## v0.18.0 - 2026-12-18
+
+This release moves to microsandbox 0.8.5, makes the workspace and root disk
+sizes in `.firebrick.yml` take effect, and fixes DNS on hosts with only an IPv6
+link-local DNS server and a crash in `fbkd` under many open files.
+
+### Features
+
+- The `mise` network preset now allows `tuf-repo-cdn.sigstore.dev`, so `mise
+  use` can verify a tool's GitHub attestations in a sandbox with
+  `network.enforce` and the `mise` and `github` presets applied. Apply the
+  preset again to add the host to an existing sandbox. (#364)
+
+### Fixes
+
+- Long agent sessions no longer run out of space in the workspace with `ENOSPC`
+  while the host disk has room: the new `volumes.workspace` setting in
+  `.firebrick.yml` raises the workspace's write quota, which stays at 4 GiB by
+  default. It applies when the sandbox is created. (#355)
+- Raising `volumes.root` in `.firebrick.yml` and running `fbk start` now grows
+  the root disk of an existing sandbox; before, it kept its old size without a
+  notice. `fbk start <name>` no longer grows a smaller root disk to 16 GiB.
+  (#354)
+- Names resolve in a sandbox on a host whose only DNS server is a link-local
+  IPv6 address, such as a router's `fe80::…%en0` on macOS. (#360, #361)
+- `fbkd` no longer aborts with `stack smashing detected` when it looks up a
+  secret in the keyring while it holds more than 1024 open files. Builds from
+  the release archives get the fix; `cargo install firebrick-daemon` doesn't
+  yet. (#365)
+
 ## v0.17.0 - 2026-12-06
 
 This release ships a guest kernel that can run kind with Cilium on every host,
