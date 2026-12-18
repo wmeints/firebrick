@@ -2185,7 +2185,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "firebrick-cli"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2214,7 +2214,7 @@ dependencies = [
 
 [[package]]
 name = "firebrick-daemon"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2255,7 +2255,7 @@ dependencies = [
 
 [[package]]
 name = "firebrick-proto"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "firebrick-spec",
  "prost",
@@ -2266,7 +2266,7 @@ dependencies = [
 
 [[package]]
 name = "firebrick-spec"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "firebrick-utils",
  "oci-spec",
@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "firebrick-utils"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "console",
  "nix 0.31.4",
