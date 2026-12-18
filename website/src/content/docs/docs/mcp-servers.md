@@ -36,6 +36,14 @@ The `--` after the server's name separates the agent's options from the command
 that starts the server. Other agents have their own command or config file for
 MCP servers; run it the same way with `fbk run --`.
 
+By default, Claude Code keeps the server in `/home/agent/.claude.json`, on the
+sandbox's disk, which `fbk rm` and `fbk upgrade` delete. Add the server again
+after them, or add it with `--scope project`, which writes it to `.mcp.json` in
+the workspace, so it stays with the project on the host. That file is part of
+the project, so it applies to everyone working on it, and the agent can edit it.
+When the server also needs a [mount](#a-token-stored-on-disk), add the mount
+first: adding one means recreating the sandbox.
+
 An HTTP server runs somewhere else, often hosted by the service itself. Add it
 with its URL, such as `claude mcp add --transport http <name> <url>`. Only its
 credential and its host matter to the sandbox.
@@ -116,8 +124,9 @@ and [Recording network activity](/docs/networking/#recording-network-activity).
   installed or a login that's missing.
 - **A tool call fails or hangs.** Check `fbk network log` for hosts it was
   denied.
-- **The login page doesn't open.** Allow its host, and check the `fbkd` log in
-  `~/.local/state/firebrick/` for a login page Firebrick refused to open.
+- **The login page doesn't open.** Allow its host, and check the `fbkd` log for
+  a login page Firebrick refused to open; see
+  [File locations](/docs/configuration/#file-locations) for where it is.
 - **Installing the server's runtime fails.** See
   [mise install fails in the sandbox](/docs/troubleshooting/#mise-install-fails-in-the-sandbox)
   and

@@ -22,8 +22,8 @@ The
 [Azure DevOps MCP server](https://learn.microsoft.com/en-us/azure/devops/mcp-server/remote-mcp-server)
 gives an agent tools for work items, repositories, pull requests, pipelines and
 wikis. It's one example of the general steps in
-[MCP servers](/docs/mcp-servers/), which covers other servers too. It comes in
-two transports:
+[MCP servers](/docs/mcp-servers/), which covers other servers too. The Azure
+DevOps server comes in two transports:
 
 | Transport | Runs                                                  | Authentication                   |
 | --------- | ----------------------------------------------------- | -------------------------------- |

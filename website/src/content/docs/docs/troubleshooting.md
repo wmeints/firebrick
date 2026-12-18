@@ -101,9 +101,9 @@ fbk run -- bash -lc 'command -v claude'
 ```
 
 When that prints nothing, install the command, or pin it in the project's
-`mise.toml` so every sandbox gets it. The `fbkd` log in
-`~/.local/state/firebrick/` has the reason, such as `spawn "claude": No such
-file or directory`.
+`mise.toml` so every sandbox gets it. The `fbkd` log has the reason, such as
+`spawn "claude": No such file or directory`; see
+[File locations](/docs/configuration/#file-locations) for where it is.
 
 See [Installing an agent](/docs/agents/) and
 [Sandbox lifecycle](/docs/lifecycle/).
