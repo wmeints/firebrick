@@ -353,7 +353,9 @@ working without a restart. Keep in mind that:
   resolve whichever server the sandbox asks.
 - The sandbox only gets IPv4 servers your host doesn't run itself: a host that
   only uses a local resolver, such as systemd-resolved's `127.0.0.53`, leaves
-  the sandbox on its own resolver.
+  the sandbox on its own resolver. So does a host whose only DNS server is IPv6,
+  such as a router's link-local `fe80::` address; the sandbox's resolver
+  forwards the queries to it.
 - Sandboxes created before firebrick did this keep their DNS settings until
   they're recreated, for example by `fbk network allow` or `fbk upgrade`.
 

@@ -31,6 +31,7 @@ fn main() -> Result<()> {
     let secrets_path = firebrick_utils::secrets_path().context(firebrick_utils::NO_DATA_DIR)?;
     let log_dir = firebrick_utils::log_dir().context(firebrick_utils::NO_LOG_DIR)?;
     use_firebrick_msb_home()?;
+    use_file_secret_store();
     let _lock = lock_daemon()?;
     // Since edition 2024 the runtime, a temporary of the tail expression, is dropped before the
     // lock, so its tasks, which may hold port forwards and listeners, are gone when the lock is
@@ -79,6 +80,22 @@ fn use_firebrick_msb_home() -> Result<()> {
     // environment at the same time; the process is still single-threaded here.
     unsafe { std::env::set_var("MSB_HOME", &home) };
     Ok(())
+}
+
+/// Keeps the secrets of new sandboxes in the private `secrets/` directory of the microsandbox
+/// home when `MSB_SECRET_STORE` is unset or empty, instead of in the OS credential store that
+/// microsandbox uses by default. A daemon can't answer the keychain's access prompts, and the
+/// value is in firebrick's own secrets file anyway (ADR 0073).
+fn use_file_secret_store() {
+    if std::env::var_os("MSB_SECRET_STORE").is_some_and(|store| !store.is_empty()) {
+        return;
+    }
+    // SAFETY: `main` calls this before it starts the Tokio runtime or the log writer, while the
+    // process has a single thread, so nothing reads or writes the environment concurrently.
+    // foxguard: ignore[rs/unsafe-block]
+    // HUMAN-APPROVED: edition 2024 marks `set_var` unsafe because other threads may read the
+    // environment at the same time; the process is still single-threaded here.
+    unsafe { std::env::set_var("MSB_SECRET_STORE", "file") };
 }
 
 /// Creates the microsandbox home and the directories above it with mode `0700`.

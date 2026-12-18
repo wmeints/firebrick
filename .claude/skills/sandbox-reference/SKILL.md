@@ -307,8 +307,15 @@ source before you build on it when `Cargo.lock` has a newer version.
 - The guest only sees a placeholder such as `$MSB_GH_TOKEN`. The host proxy
   swaps in the real value on requests to the secret's allowed hosts, including
   inside decoded `Authorization: Basic` credentials, so git over HTTPS works.
-- `SecretSource::Store` (a host keyring) isn't implemented and returns an error.
-  Use `.value(..)` or `SecretSource::Env` (ADR 0004).
+- Since 0.8.5, create and modify move a `.value(..)` secret into a host secret
+  store and keep only a `SecretSource::Store` reference (`msb-managed/<..>`) in
+  the database; the SDK resolves it when it spawns the VM. The store is the OS
+  credential store (macOS keychain, Linux kernel keyring, Windows Credential
+  Manager) unless `managed.json`, `MSB_SECRET_STORE` or `config.json`
+  `secrets.store` says `file`, which keeps it under `$MSB_HOME/secrets/`. `fbkd`
+  and the tests use `file` (ADR 0073). Entries without a `source`, from 0.8.4
+  and earlier, keep their inline value and still start. Verified on 0.8.5 from
+  the source.
 
 **Network**
 
@@ -345,6 +352,11 @@ source before you build on it when `Cargo.lock` has a newer version.
   rules, rebind protection and resolved-address cache. The UDP clients open a
   new socket per query; the gateway path caches its TCP client. `fbkd` uses the
   direct path to follow the host's DNS servers (ADR 0066). Verified on 0.7.15.
+- Up to 0.8.4 the forwarder dropped the zone of a scoped link-local host server
+  such as `fe80::1%en0`, so a host with only such a server resolved nothing in
+  the guest (#358). 0.8.5 keeps it (superradcompany/microsandbox#2255) and also
+  re-reads the host's servers when its DNS configuration changes (#2316).
+  Verified on 0.8.5 from the source only.
 - `SandboxBuilder::disable_network()` removes the guest's network device
   (`spec.network.enabled = false`) and sets `NetworkPolicy::none()`. Nothing in
   the guest resolves or connects. `builder.secret(..)` afterwards only turns TLS

@@ -123,7 +123,7 @@ distribution.
 which needs KVM on Linux, Apple Silicon on macOS, or the Windows Hypervisor
 Platform (WHP) on Windows 11, where microsandbox's support is a preview. On
 Windows the runtime is `msb.exe` and `libkrunfw.dll`. `fbkd` embeds the runtime
-that matches the `microsandbox` crate it's built with (currently `0.8.4`). On
+that matches the `microsandbox` crate it's built with (currently `0.8.5`). On
 startup it extracts that runtime when none is installed, and replaces an
 installed runtime that differs from it. See
 [ADR 0002](decisions/0002-embed-the-microsandbox-runtime-in-anvild.md).
@@ -206,6 +206,12 @@ kernel in `/tmp/firebrick-msb` would otherwise swap the kernel under them.
   commands in the repository and the `smoke-test` skill use it to isolate
   development builds. `MSB_PATH` and `MSB_LIBKRUNFW_PATH` point `fbkd` at a
   runtime elsewhere.
+- microsandbox keeps the secret values of new sandboxes in a host secret store.
+  When `MSB_SECRET_STORE` is unset or empty, `fbkd` sets it to `file`, so they
+  go to `secrets/` in the microsandbox home instead of the macOS keychain, the
+  Linux kernel keyring or the Windows Credential Manager. The cargo `[env]` and
+  `scripts/vm-tests.ps1` do the same for the tests. See
+  [ADR 0073](decisions/0073-keep-microsandbox-secrets-in-its-file-store.md).
 - Sandboxes that an earlier `fbkd` created in `~/.microsandbox` stay there.
   `fbkd` doesn't move or list them; remove them with `msb` if you want to.
 - `fbkd` compares the runtime in the microsandbox home with the embedded one

@@ -1,6 +1,7 @@
-//! Integration test for the microsandbox home `fbkd` picks when `MSB_HOME` isn't set.
+//! Integration test for the microsandbox home `fbkd` picks when `MSB_HOME` isn't set, and the
+//! secret store it picks when `MSB_SECRET_STORE` isn't set.
 //!
-//! The test runs the `fbkd` binary with `MSB_HOME` removed and the home and XDG directories
+//! The test runs the `fbkd` binary with `MSB_HOME` and `MSB_SECRET_STORE` removed and the home and XDG directories
 //! pointed at a fresh directory under `/tmp`, or the temp directory on Windows, so it never
 //! touches the user's state. On Windows its pipes get a prefix of their own. It boots a real VM;
 //! run it with `cargo test -p firebrick-daemon --features vm-tests`.
@@ -14,6 +15,7 @@ use firebrick_daemon::api::{
     AttachRequest, AttachResize, AttachStart, ListSandboxesRequest, NetworkPolicy,
     RemoveSandboxRequest, SandboxStatus, StartSandboxRequest, attach_request, attach_response,
 };
+use firebrick_daemon::secrets::{Secret, SecretStore};
 use firebrick_utils::ipc;
 use hyper_util::rt::TokioIo;
 use tokio::time::{Instant, sleep};
@@ -38,10 +40,12 @@ impl Daemon {
         let root = test_root();
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("home")).unwrap();
+        store_secret(&root);
 
         let mut command = Command::new(env!("CARGO_BIN_EXE_fbkd"));
         command
             .env_remove("MSB_HOME")
+            .env_remove("MSB_SECRET_STORE")
             .env("XDG_STATE_HOME", root.join("state"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("XDG_CONFIG_HOME", root.join("config"));
@@ -75,6 +79,20 @@ impl Daemon {
 
         SandboxManagementServiceClient::new(channel)
     }
+}
+
+/// Stores a global secret in the secrets file of the daemon under `root`, so its sandbox gets
+/// one.
+fn store_secret(root: &Path) {
+    let secret = Secret::new(
+        "FIREBRICK_IT_TOKEN".to_string(),
+        "fbk-it-secret-value".to_string(),
+        vec!["example.com".to_string()],
+    )
+    .unwrap();
+    SecretStore::new(root.join("data/firebrick/secrets.yml"))
+        .set(secret)
+        .unwrap();
 }
 
 /// Returns the directory the test keeps the daemon's state in. Short on Unix, because
@@ -217,7 +235,6 @@ fn assert_exists(path: &Path) {
 }
 
 /// Asserts that the directory exists and holds at least one entry.
-#[cfg(unix)]
 fn assert_has_entries(dir: &Path) {
     let has_entries = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some());
     assert!(has_entries, "{} has no entries", dir.display());
@@ -292,8 +309,8 @@ async fn start(client: &mut SandboxManagementServiceClient<Channel>, request: St
     {}
 }
 
-/// Checks that microsandbox keeps its state in firebrick's home under `root`, not in
-/// `~/.microsandbox`.
+/// Checks that microsandbox keeps its state, the sandbox's secret included, in firebrick's home
+/// under `root`, not in `~/.microsandbox` or the OS credential store.
 fn assert_in_firebrick_home(root: &Path) {
     let home = root.join("state/firebrick/msb");
     let msb = format!("msb{}", std::env::consts::EXE_SUFFIX);
@@ -304,6 +321,7 @@ fn assert_in_firebrick_home(root: &Path) {
     // Windows it may go to a store in the user's profile instead.
     #[cfg(unix)]
     assert_has_entries(&home.join("sandbox-tls"));
+    assert_has_entries(&home.join("secrets/managed"));
     let default_home = root.join("home/.microsandbox");
     assert!(
         !default_home.exists(),
