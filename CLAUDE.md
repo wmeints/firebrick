@@ -220,7 +220,10 @@ These checks enforce the rules above, so don't try to bypass them:
   integration-tests` uses `/tmp/firebrick-msb-kernel`, where it embeds
   Firebrick's guest kernel, and a plain `cargo test` keeps the stock one. Don't
   point the tests at `~/.microsandbox`; if the isolated home is broken, remove
-  `/tmp/firebrick-msb` and run the tests again.
+  `/tmp/firebrick-msb` and run the tests again. It also sets
+  `MSB_SECRET_STORE=file`, so microsandbox keeps the tests' sandbox secrets in
+  `$MSB_HOME/secrets/` instead of the OS credential store, which CI runners
+  don't have.
 - Claude Code hooks in `.claude/settings.json` run `cargo fmt` on Rust files
   (`.claude/hooks/format-rust.sh`), `dprint fmt` on Markdown files
   (`.claude/hooks/format-markdown.sh`) and Prettier on the other website files

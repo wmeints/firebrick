@@ -65,6 +65,13 @@ processes and names without a pid are left alone, and a failure to remove one
 leftover is logged as a warning. When the home can't be listed at all, the test
 fails with a message to remove the home and run the tests again.
 
+Since 0.8.5, microsandbox keeps the secrets of a sandbox in the OS credential
+store by default: the macOS Keychain, the Windows Credential Manager or the
+Secret Service on Linux. `.cargo/config.toml` and `scripts/vm-tests.ps1` set
+`MSB_SECRET_STORE=file` for the tests, so microsandbox keeps them in
+`$MSB_HOME/secrets/` instead. CI runners have no Secret Service, and the tests
+don't write to the developer's own credential store.
+
 ## Secret scopes
 
 Each secret in `secrets.yml` is global or belongs to one sandbox, through an
