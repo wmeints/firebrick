@@ -34,6 +34,10 @@ In the sandbox, the environment variable holds a placeholder such as
 placeholder in an HTTP header, the host replaces it with the real value.
 Requests that carry it to other hosts are blocked.
 
+The host only replaces the placeholder in headers. A tool that sends its token
+in a request body or a query string, or reads it from a file, needs another way
+to get it; see [MCP servers](/docs/mcp-servers/#credentials).
+
 To read the requests, Firebrick intercepts HTTPS with a certificate authority
 that the sandbox trusts, also without enforced network rules. Java and Docker
 containers trust it too; see

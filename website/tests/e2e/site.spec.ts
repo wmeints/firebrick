@@ -109,6 +109,7 @@ test("the docs sidebar lists the pages in reading order", async ({ page }) => {
     "Configuration",
     "Networking",
     "Secrets",
+    "MCP servers",
     "Editor support",
     "Custom images",
     "Usage scenarios",

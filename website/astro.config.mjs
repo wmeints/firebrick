@@ -82,6 +82,7 @@ export default defineConfig({
         "docs/configuration",
         "docs/networking",
         "docs/secrets",
+        "docs/mcp-servers",
         "docs/editor-support",
         "docs/custom-images",
         "docs/usage-scenarios",
