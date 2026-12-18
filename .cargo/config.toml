@@ -10,6 +10,11 @@ MSB_HOME = "/tmp/firebrick-msb"
 # Keep the VS Code-family and Zed settings that the in-process daemon of the
 # `vm-tests` syncs out of the user's own, on Linux and macOS.
 FIREBRICK_EDITOR_CONFIG_ROOT = { value = "/tmp/firebrick-test/config", force = true }
+# Keep the sandbox secrets of the `vm-tests` in `$MSB_HOME/secrets/` instead of
+# the OS credential store, which microsandbox uses by default since 0.8.5. CI
+# runners have no Secret Service on D-Bus, and on a developer's machine the
+# tests would otherwise fill the user's Keychain or keyring.
+MSB_SECRET_STORE = { value = "file", force = true }
 
 # Link the C runtime statically on Windows, so the release binaries run without
 # the Visual C++ Redistributable, like microsandbox's own `msb.exe` (ADR 0053).

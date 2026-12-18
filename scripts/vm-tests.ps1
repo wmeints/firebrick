@@ -38,6 +38,7 @@ if (-not $tests) {
 # The `[env]` of .cargo/config.toml only reaches binaries that cargo runs, so
 # set it here the same way; MSB_HOME is set above.
 $env:FIREBRICK_EDITOR_CONFIG_ROOT = '/tmp/firebrick-test/config'
+$env:MSB_SECRET_STORE = 'file'
 
 # Every test VM gets 4 GiB, which WHP commits when it boots, and a VM that doesn't
 # fit exits before its agent starts. libtest runs a test per CPU at once, which can
