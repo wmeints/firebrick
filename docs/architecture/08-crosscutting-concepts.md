@@ -47,6 +47,25 @@ reads a page of them, so a sandbox that another process removes in between fails
 the whole listing with `SandboxNotFound`. `sandboxes::list_all` then starts the
 listing over, up to five times, before `fbkd` reports the error.
 
+On Windows, a stopped sandbox whose recorded PID now belongs to a process the
+user may not open, such as a system service, fails the whole listing with
+`PermissionDenied`
+([microsandbox#2411](https://github.com/superradcompany/microsandbox/issues/2411)).
+On that error only, `sandboxes::list_all` reads the names from microsandbox's
+sandboxes directory and gets each sandbox by name. It logs the error of each
+sandbox that fails, with its name. Any other error, or a sandboxes directory it
+can't read, fails the listing as before. What happens to an unreadable sandbox
+depends on the caller:
+
+- `fbk ls` lists it with an unknown status.
+- The startup tasks that restore port forwards, network logs, clipboards and DNS
+  servers, and remove stale upgrade probes, skip it and handle the others.
+- A secret change reports it as failed, so a removed secret stays in the store
+  until the removal can reach every sandbox.
+- The SSH config, the editors' settings and the choice of a new sandbox's host
+  name need every sandbox: the sync leaves the files as they are, and creating a
+  sandbox fails with `FailedPrecondition` naming the unreadable one.
+
 The `vm-tests` in `crates/daemon/tests/grpc.rs` run the daemon in-process and
 install a `tracing` subscriber that writes through libtest's output capture, at
 level `info` unless `RUST_LOG` says otherwise. A failing test prints the

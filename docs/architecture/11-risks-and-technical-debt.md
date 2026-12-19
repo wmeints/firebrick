@@ -9,6 +9,15 @@ and trust boundaries these risks belong to.
   only a developer's machine runs the `vm-tests` there, and the release ships a
   Windows archive that no workflow has started a sandbox with
   ([ADR 0053](decisions/0053-release-a-windows-zip-archive.md)).
+- **Stale runtime PIDs on Windows:** until
+  [microsandbox#2411](https://github.com/superradcompany/microsandbox/issues/2411)
+  is fixed, a sandbox whose recorded PID Windows gave to a protected process
+  can't be read, started or removed, and shows as unknown in `fbk ls`. While it
+  exists, new sandboxes can't be created and the SSH config isn't updated.
+  `fbkd` works around the failed listing by getting each sandbox by name, which
+  relies on microsandbox keeping a directory per sandbox in its sandboxes
+  directory; a `vm-test` checks that. Remove the fallback in `sandboxes::status`
+  once the fix is released.
 - **Windows vsock pipes can be taken first:** pipe names are one machine-wide
   namespace. While `fbkd` doesn't serve a sandbox's network log or clipboard
   pipe, for example while it's stopped, another local user can create that pipe.

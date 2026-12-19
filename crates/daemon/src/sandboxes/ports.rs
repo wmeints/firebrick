@@ -3,7 +3,7 @@
 
 use super::SandboxManager;
 use super::error::SandboxError;
-use super::status::{get_sandbox, list_all_sandboxes};
+use super::status::{get_sandbox, list_readable_sandboxes};
 use crate::forward::{self, ForwardReport};
 use crate::guest::listeners::{self, Reading};
 use crate::records;
@@ -15,7 +15,10 @@ impl SandboxManager {
     /// Opens the forwards of the sandboxes that are running, from their stored ports. Used
     /// when the daemon starts.
     pub async fn restore_forwards(&self) {
-        let sandboxes = match list_all_sandboxes().await {
+        let sandboxes = match list_readable_sandboxes()
+            .await
+            .map(|listing| listing.sandboxes)
+        {
             Ok(sandboxes) => sandboxes,
             Err(err) => {
                 tracing::warn!("failed to restore port forwards: {err}");
