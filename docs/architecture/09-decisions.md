@@ -74,3 +74,4 @@
 - [ADR 0072 - Make the workspace write quota configurable](decisions/0072-make-the-workspace-write-quota-configurable.md)
 - [ADR 0073 - Move to microsandbox 0.8.5 and keep its secrets in its file store](decisions/0073-move-to-microsandbox-0-8-5-and-keep-its-secrets-in-its-file-store.md)
 - [ADR 0074 - Patch libdbus-sys to build libdbus with poll()](decisions/0074-patch-libdbus-sys-to-build-libdbus-with-poll.md)
+- [ADR 0075 - Apply changed resources when a sandbox starts](decisions/0075-apply-changed-resources-when-a-sandbox-starts.md)

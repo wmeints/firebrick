@@ -117,8 +117,9 @@ resources, ports, network rules and secrets, and ends up running or stopped like
 before. It gets a fresh root filesystem and Docker disk from the new image, so
 packages you installed, files outside the project directory, and Docker images,
 containers and volumes are gone. When the sandbox already runs the latest
-version, nothing changes. Other changes to `.firebrick.yml`, such as `mounts` or
-`resources`, need `fbk rm` and `fbk start`.
+version, nothing changes. Other changes to `.firebrick.yml`, such as `mounts`,
+need `fbk rm` and `fbk start`; changed `resources` apply with `fbk stop` and
+`fbk start`.
 
 | Argument | Description                                | Default                                |
 | -------- | ------------------------------------------ | -------------------------------------- |

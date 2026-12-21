@@ -141,9 +141,9 @@ sandbox you name and aren't checked.
 
 ## Applying changes
 
-The image, init, mise setting, resources, volumes, network rules, mounts and
-clipboard setting apply when the sandbox is created. To change them for an
-existing sandbox, remove it and start it again:
+The image, init, mise setting, volumes, network rules, mounts and clipboard
+setting apply when the sandbox is created. To change them for an existing
+sandbox, remove it and start it again:
 
 ```sh
 fbk rm --force
@@ -151,13 +151,14 @@ fbk start
 ```
 
 `fbk rm` deletes the sandbox's disk, including the tools installed in it and its
-Docker data; your project files stay on the host. There are four exceptions:
+Docker data; your project files stay on the host. There are five exceptions:
 `fbk start` applies `ports` to an existing sandbox, also while it runs, it
 applies `env` the next time the sandbox starts (see
-[Environment variables](#environment-variables)), it grows the root disk to a
-larger `volumes.root` the next time the sandbox starts (see
-[Root disk](#root-disk)), and `fbk network` changes the network rules without
-removing the sandbox. See [Networking](/docs/networking/).
+[Environment variables](#environment-variables)), it applies `resources` the
+next time the sandbox starts, so a running sandbox needs `fbk stop && fbk
+start`, it grows the root disk to a larger `volumes.root` the next time the
+sandbox starts (see [Root disk](#root-disk)), and `fbk network` changes the
+network rules without removing the sandbox. See [Networking](/docs/networking/).
 
 The agent can edit `.firebrick.yml` like any other file in the workspace, so
 review changes you didn't make before you apply them. See

@@ -7,7 +7,9 @@ use super::host_paths::{mise_config, resolve_mounts};
 use super::list::format_status;
 use super::workspace::{check_workspace_owner, outdated_warning, resolve_spec, sandbox_status};
 use anyhow::{Context, Result, bail};
-use firebrick_spec::{MountSpec, NetworkRule, NetworkSpec, PortMapping, SandboxSpec};
+use firebrick_spec::{
+    MountSpec, NetworkRule, NetworkSpec, PortMapping, SandboxResourcesSpec, SandboxSpec,
+};
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -139,6 +141,26 @@ pub(super) fn warn_env_pending_restart(started: &SandboxStarted) {
             "env changes in {SPEC_FILE_NAME} apply after the sandbox restarts: fbk stop && fbk start"
         );
     }
+}
+
+/// Prints a notice to stderr when the running sandbox keeps other vCPUs or memory than the spec's
+/// `resources` until it restarts.
+pub(super) fn warn_resources_pending_restart(
+    started: &SandboxStarted,
+    resources: &SandboxResources,
+) {
+    if started.resources_pending_restart {
+        eprintln!("{}", resources_pending_warning(resources));
+    }
+}
+
+/// Returns the notice for resources that apply after the sandbox restarts.
+fn resources_pending_warning(resources: &SandboxResources) -> String {
+    format!(
+        "resources change to {} vCPUs and {} of memory after the sandbox restarts: \
+         fbk stop && fbk start",
+        resources.cpu, resources.memory
+    )
 }
 
 /// Prints a notice to stderr when the sandbox's root disk didn't get the size the spec asks for.
@@ -276,8 +298,19 @@ fn start_request(name: &str, workspace: &Path, ports: Option<PortForwards>) -> S
     }
 }
 
+/// Returns the spec's resources, or the defaults when it sets none.
+fn sandbox_resources(spec: &SandboxSpec) -> SandboxResources {
+    let defaults = SandboxResourcesSpec::default();
+    let resources = spec.resources.as_ref().unwrap_or(&defaults);
+
+    SandboxResources {
+        cpu: resources.cpu.into(),
+        memory: resources.memory.clone(),
+    }
+}
+
 /// Returns the request that starts the existing sandbox of the spec with the spec's ports,
-/// environment variables and root disk size, and the git identity. The Docker volume keeps the
+/// environment variables, resources and root disk size, and the git identity. The Docker volume keeps the
 /// size it was created with, so the request leaves it empty.
 pub(super) fn existing_start_request(
     spec: &SandboxSpec,
@@ -286,6 +319,7 @@ pub(super) fn existing_start_request(
 ) -> StartSandboxRequest {
     StartSandboxRequest {
         env: Some(env_vars(spec.env.clone())),
+        resources: Some(sandbox_resources(spec)),
         volumes: Some(SandboxVolumes {
             root: spec.volumes.root.clone(),
             ..Default::default()
@@ -367,7 +401,7 @@ pub(super) fn build_start_request(
     workspace: &Path,
     git_identity: Option<GitIdentity>,
 ) -> Result<StartSandboxRequest> {
-    let resources = spec.resources.unwrap_or_default();
+    let resources = sandbox_resources(&spec);
     let home = std::env::var_os(firebrick_utils::HOME_VAR);
     let mounts = resolve_mounts(spec.mounts.unwrap_or_default(), workspace, home.as_deref())?;
     let mise = spec.mise.unwrap_or_default();
@@ -378,10 +412,7 @@ pub(super) fn build_start_request(
         image: spec
             .image
             .unwrap_or_else(|| firebrick_spec::DEFAULT_IMAGE.to_string()),
-        resources: Some(SandboxResources {
-            cpu: resources.cpu.into(),
-            memory: resources.memory,
-        }),
+        resources: Some(resources),
         volumes: Some(SandboxVolumes {
             docker: spec.volumes.docker,
             root: spec.volumes.root,
@@ -439,6 +470,7 @@ pub(crate) async fn ensure_running(
 
     let git_identity = git::host_identity(workspace).await;
     let request = existing_start_request(&spec, workspace, git_identity.clone());
+    let resources = sandbox_resources(&spec);
     let started = match start_if_exists(request, client).await? {
         Some(started) => started,
         None => {
@@ -453,6 +485,7 @@ pub(crate) async fn ensure_running(
 
     warn_failed_forwards(&started);
     warn_env_pending_restart(&started);
+    warn_resources_pending_restart(&started, &resources);
     warn_root_disk(&started);
     warn_java_trust_store(&started);
 
@@ -528,6 +561,36 @@ mod tests {
             warning,
             "warning: Java won't trust HTTPS in the sandbox: couldn't build its trust store: the \
              build exited with code 1: no openssl; use an image with OpenSSL 3.2 or newer"
+        );
+    }
+
+    #[test]
+    fn existing_start_request_sends_the_default_resources_when_the_spec_has_none() {
+        let mut spec = firebrick_spec::default_spec("dev".to_string());
+        spec.resources = None;
+
+        let request = existing_start_request(&spec, Path::new("/home/user/project"), None);
+
+        assert_eq!(
+            request.resources,
+            Some(SandboxResources {
+                cpu: 2,
+                memory: "4 GiB".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn resources_pending_warning_tells_how_to_apply_them() {
+        let resources = SandboxResources {
+            cpu: 4,
+            memory: "8Gi".to_string(),
+        };
+
+        assert_eq!(
+            resources_pending_warning(&resources),
+            "resources change to 4 vCPUs and 8Gi of memory after the sandbox restarts: \
+             fbk stop && fbk start"
         );
     }
 
@@ -611,11 +674,22 @@ mod tests {
         let mut spec = firebrick_spec::default_spec("dev".to_string());
         spec.env = BTreeMap::from([("A".to_string(), "1".to_string())]);
         spec.volumes.root = "32 GiB".to_string();
+        spec.resources = Some(SandboxResourcesSpec {
+            cpu: 4,
+            memory: "8Gi".to_string(),
+        });
 
         let request =
             existing_start_request(&spec, Path::new("/home/user/project"), Some(identity()));
 
         assert_eq!(request.git_identity, Some(identity()));
+        assert_eq!(
+            request.resources,
+            Some(SandboxResources {
+                cpu: 4,
+                memory: "8Gi".to_string()
+            })
+        );
         assert_eq!(request.ports, Some(port_forwards(&spec.ports)));
         assert_eq!(request.env, Some(env_vars(spec.env)));
         assert_eq!(

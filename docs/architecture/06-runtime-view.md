@@ -283,17 +283,18 @@ sequenceDiagram
 ## Starting a sandbox
 
 `fbk start` creates the sandbox when it doesn't exist yet, or starts the
-existing one. The image, init, mise setting, resources, network rules and mounts
-from the spec only apply when the sandbox is created; the `ports` apply every
-time, and the `env` and a larger root disk every time the sandbox starts (see
-[Setting environment variables](#setting-environment-variables) and
+existing one. The image, init, mise setting, network rules and mounts from the
+spec only apply when the sandbox is created; the `ports` apply every time, and
+the `env`, the resources and a larger root disk every time the sandbox starts
+(see [Setting environment variables](#setting-environment-variables),
+[Changing the resources](#changing-the-resources) and
 [Growing the root disk](#growing-the-root-disk)). Like `fbk run`, the CLI first
 checks the status of the sandbox: it waits for a starting one (max 120s), fails
 for a stopping or paused one, and sends `StartSandbox` with the spec's ports,
-`env` and `volumes.root` for a running, stopped or crashed one. The daemon's
-`StartSandbox` is idempotent as well: it returns without starting a sandbox that
-is already running or starting, and treats a start that loses a race with
-another start as a success.
+`env`, `resources` and `volumes.root` for a running, stopped or crashed one. The
+daemon's `StartSandbox` is idempotent as well: it returns without starting a
+sandbox that is already running or starting, and treats a start that loses a
+race with another start as a success.
 
 The daemon parses the `network` rules of every `StartSandbox` and rejects an
 invalid one with `INVALID_ARGUMENT` before it looks up the sandbox. When it
@@ -866,6 +867,28 @@ of it. microsandbox records a disk restored from a snapshot without a size,
 which reads as 4 GiB, so fbkd records the old size on the recreated sandbox with
 `modify().root_disk_size(..)` and `.next_start()`, and `UpgradeSandbox` gives
 the new root filesystem the old size, or the default when that is larger.
+
+### Changing the resources
+
+`resources` sets the sandbox's vCPUs and memory, 2 vCPUs and `4 GiB` by default.
+fbkd creates a sandbox with them, and a start of an existing sandbox compares
+the requested ones with the ones in the sandbox's config
+([ADR 0075](decisions/0075-apply-changed-resources-when-a-sandbox-starts.md)):
+
+- **Stopped or crashed, other resources:** after syncing the `env`, fbkd changes
+  them with `modify().cpus(..).memory(..)` before it boots the sandbox. The
+  sandbox keeps its disks. When that fails, or the config can't be read, the
+  start fails with `INTERNAL` and `failed to set the resources of sandbox
+  <name>`, and the sandbox stays stopped.
+- **Running or starting, other resources:** microsandbox can't resize a running
+  sandbox, so fbkd leaves it alone and sets `resources_pending_restart` on
+  `SandboxStarted`; fbk prints `resources change to <cpu> vCPUs and <memory> of
+  memory after the sandbox restarts: fbk stop && fbk start`.
+
+The CLI fills in the defaults when the spec has no `resources`, so removing the
+section moves an existing sandbox back to them. A request without `resources`,
+such as the one of `fbk start <name>`, keeps the sandbox's own. `UpdateNetwork`
+and `UpgradeSandbox` recreate a sandbox with its current resources.
 
 ### Forwarding ports
 
@@ -1470,7 +1493,7 @@ directory without a name, which must be the sandbox's workspace, and the
 workspace the daemon reports with a name. Without a spec file or an `image` in
 it, the CLI sends an empty image, and `fbkd` uses its own default image. The
 upgrade only applies the image; changed mounts, network, resources, volumes,
-`init` or `mise` in the spec stay as the sandbox was created, so it asks for no
+`init` or `mise` in the spec stay as the sandbox had them, so it asks for no
 approval.
 
 ```mermaid

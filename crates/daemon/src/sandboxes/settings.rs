@@ -482,6 +482,7 @@ mod tests {
             env,
             git_identity: None,
             root_disk_mib: None,
+            compute: None,
         };
         let resources = Resources {
             cpus: 1,

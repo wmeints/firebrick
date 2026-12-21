@@ -1048,6 +1048,108 @@ async fn stopped_sandbox_keeps_a_root_disk_larger_than_requested() {
     assert_fills_disk(size, 8 * 1024);
 }
 
+/// Starts the sandbox with `cpu` vCPUs and `memory` and returns the started sandbox, once it
+/// runs.
+async fn start_with_resources(
+    client: &mut SandboxManagementServiceClient<Channel>,
+    name: &str,
+    cpu: u32,
+    memory: &str,
+) -> SandboxStarted {
+    let request = StartSandboxRequest {
+        resources: Some(SandboxResources {
+            cpu,
+            memory: memory.to_string(),
+        }),
+        ..start_request(name)
+    };
+    let started = start(client, request).await.unwrap();
+    wait_for_status(client, name, SandboxStatus::Running).await;
+
+    started
+}
+
+/// Returns the number of vCPUs the guest has online and its memory in MiB.
+async fn guest_resources(
+    client: &mut SandboxManagementServiceClient<Channel>,
+    name: &str,
+) -> (u32, u32) {
+    let script = "nproc; sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p' /proc/meminfo";
+    let (output, code) = run_command(client, name, "sh", &["-c", script]).await;
+    assert_eq!(code, 0, "unexpected output: {output:?}");
+    let numbers: Vec<u32> = output
+        .split_whitespace()
+        .filter_map(|n| n.parse().ok())
+        .collect();
+
+    match numbers[..] {
+        [cpus, mem_kib] => (cpus, mem_kib / 1024),
+        _ => panic!("unexpected output: {output:?}"),
+    }
+}
+
+/// Asserts that a guest with `actual` MiB of memory got `requested` MiB, apart from what the
+/// kernel reserves.
+fn assert_has_memory(actual: u32, requested: u32) {
+    assert!(
+        actual <= requested && actual >= requested / 10 * 8,
+        "{actual} MiB doesn't match {requested} MiB of memory"
+    );
+}
+
+#[tokio::test]
+async fn stopped_sandbox_gets_the_requested_resources_and_keeps_its_files() {
+    let name: &str = &sandbox_name("resources-stopped");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("resources-stopped").await;
+    let mut client = daemon.client().await;
+    start_with_resources(&mut client, name, 1, "1 GiB").await;
+    let before = guest_resources(&mut client, name).await;
+    let script = "echo kept > /opt/marker";
+    let (output, code) = run_command(&mut client, name, "sh", &["-c", script]).await;
+    assert_eq!(code, 0, "unexpected output: {output:?}");
+
+    stop_sandbox(&mut client, name).await;
+    let changed = start_with_resources(&mut client, name, 2, "2 GiB").await;
+    let after = guest_resources(&mut client, name).await;
+    let (marker, _) = run_command(&mut client, name, "cat", &["/opt/marker"]).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    assert_eq!(before.0, 1);
+    assert_has_memory(before.1, 1024);
+    assert!(!changed.resources_pending_restart);
+    assert_eq!(after.0, 2);
+    assert_has_memory(after.1, 2048);
+    assert!(marker.contains("kept"), "marker was lost: {marker:?}");
+}
+
+#[tokio::test]
+async fn running_sandbox_keeps_its_resources_and_tells_why() {
+    let name: &str = &sandbox_name("resources-running");
+    remove_sandbox(name).await;
+
+    let daemon = TestDaemon::start("resources-running").await;
+    let mut client = daemon.client().await;
+    start_with_resources(&mut client, name, 1, "1 GiB").await;
+
+    let other = start_with_resources(&mut client, name, 2, "2 GiB").await;
+    let same = start_with_resources(&mut client, name, 1, "1 GiB").await;
+    let without = start(&mut client, start_request(name)).await.unwrap();
+    let running = guest_resources(&mut client, name).await;
+
+    daemon.stop().await;
+    remove_sandbox(name).await;
+
+    assert!(other.resources_pending_restart);
+    assert!(!same.resources_pending_restart);
+    assert!(!without.resources_pending_restart);
+    assert_eq!(running.0, 1);
+    assert_has_memory(running.1, 1024);
+}
+
 #[tokio::test]
 async fn update_network_keeps_the_root_disk_size() {
     let name: &str = &sandbox_name("root-network");

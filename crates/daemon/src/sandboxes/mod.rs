@@ -3,6 +3,7 @@
 //! their clipboard channels, SSH host names, the generated SSH config, the editors' Remote-SSH
 //! settings and Zed's remote projects.
 
+mod compute;
 mod error;
 mod ports;
 pub mod provision;
@@ -36,6 +37,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
+pub use compute::Compute;
 pub use error::SandboxError;
 use error::{connect_failed, create_failed, remove_failed, stop_before_remove_failed};
 pub use ports::PortsListing;
@@ -127,6 +129,10 @@ pub struct StartSandbox<'a> {
     /// when the sandbox is created, and grown to when a stopped sandbox starts. `None` gives a new
     /// sandbox [`firebrick_spec::DEFAULT_ROOT_DISK_MIB`] and keeps the disk of an existing one.
     pub root_disk_mib: Option<u32>,
+    /// The vCPUs and memory of the sandbox. Applied when a stopped sandbox starts; `None` keeps
+    /// the ones of an existing sandbox. A new sandbox gets the ones from the `resources` of
+    /// [`Sandboxes::start`].
+    pub compute: Option<Compute>,
     /// The git identity of the sandbox's default user, applied whenever the request leaves the
     /// sandbox running; `None` leaves its git config alone.
     pub git_identity: Option<GitIdentity<'a>>,
@@ -142,6 +148,9 @@ pub struct Started {
     pub env_pending_restart: bool,
     /// Why the root disk of an existing sandbox didn't get the requested size, if it didn't.
     pub root_disk: Option<RootDiskNotice>,
+    /// Whether the sandbox was already running with other vCPUs or memory than the requested
+    /// ones, which it gets when it restarts.
+    pub resources_pending_restart: bool,
     /// Why fbkd couldn't build the Java trust store of a sandbox with a network, if it couldn't.
     pub java_trust_store_error: Option<String>,
 }
@@ -153,6 +162,8 @@ struct Pending {
     env_restart: bool,
     /// Why its root disk didn't get the requested size.
     root_disk: Option<RootDiskNotice>,
+    /// Whether it runs with other vCPUs or memory than the requested ones.
+    resources_restart: bool,
 }
 
 /// The name, status, SSH host name and workspace paths of a sandbox.
@@ -406,6 +417,7 @@ impl SandboxManager {
             forwards: self.open_forwards(request.name, request.ports).await,
             env_pending_restart: pending.env_restart,
             root_disk: pending.root_disk,
+            resources_pending_restart: pending.resources_restart,
             java_trust_store_error: java_trust_store.err().map(|err| err.to_string()),
         })
     }
@@ -813,18 +825,20 @@ async fn start_existing_sandbox(
     install_tools_of_existing(sb, &started, on_mise).await?;
 
     Ok(Pending {
-        env_restart: false,
         root_disk,
+        ..Pending::default()
     })
 }
 
-/// Gives the stopped sandbox the requested environment variables and grows its root disk to the
-/// requested size, if any. Returns why its root disk didn't get that size, if it didn't.
+/// Gives the stopped sandbox the requested environment variables, vCPUs and memory, and grows its
+/// root disk to the requested size, if any. Returns why its root disk didn't get that size, if it
+/// didn't.
 async fn prepare_stopped(
     sb: &SandboxRecord,
     request: StartSandbox<'_>,
 ) -> Result<Option<RootDiskNotice>, SandboxError> {
     sync_env(sb, request.env).await?;
+    apply_compute(sb, request.compute).await?;
 
     let Some(requested_mib) = request.root_disk_mib else {
         return Ok(None);
@@ -840,7 +854,38 @@ fn pending_restart(sb: &SandboxRecord, request: StartSandbox<'_>) -> Result<Pend
         root_disk: request
             .root_disk_mib
             .and_then(|requested_mib| root_disk::pending(sb, requested_mib)),
+        resources_restart: compute_pending_restart(sb, request.compute)?,
     })
+}
+
+/// Gives the stopped sandbox the requested vCPUs and memory, if any.
+async fn apply_compute(sb: &SandboxRecord, requested: Option<Compute>) -> Result<(), SandboxError> {
+    let Some(requested) = requested else {
+        return Ok(());
+    };
+
+    compute::apply_stopped(sb, requested)
+        .await
+        .map_err(|err| compute_failed(sb, &err))
+}
+
+/// Whether the running sandbox has other vCPUs or memory than the requested ones, if any.
+fn compute_pending_restart(
+    sb: &SandboxRecord,
+    requested: Option<Compute>,
+) -> Result<bool, SandboxError> {
+    requested.map_or(Ok(false), |requested| {
+        compute::pending(sb, requested).map_err(|err| compute_failed(sb, &err))
+    })
+}
+
+/// Logs the error and returns the error for vCPUs and memory that couldn't be set or read.
+fn compute_failed(sb: &SandboxRecord, err: &MicrosandboxError) -> SandboxError {
+    tracing::error!(error = ?err, "failed to set the resources of sandbox {}", sb.name());
+    SandboxError::internal(format!(
+        "failed to set the resources of sandbox {}",
+        sb.name()
+    ))
 }
 
 /// Installs the workspace's mise tools in the started sandbox when it has mise enabled.
