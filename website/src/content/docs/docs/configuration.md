@@ -151,14 +151,19 @@ fbk start
 ```
 
 `fbk rm` deletes the sandbox's disk, including the tools installed in it and its
-Docker data; your project files stay on the host. There are five exceptions:
-`fbk start` applies `ports` to an existing sandbox, also while it runs, it
-applies `env` the next time the sandbox starts (see
-[Environment variables](#environment-variables)), it applies `resources` the
-next time the sandbox starts, so a running sandbox needs `fbk stop && fbk
-start`, it grows the root disk to a larger `volumes.root` the next time the
-sandbox starts (see [Root disk](#root-disk)), and `fbk network` changes the
-network rules without removing the sandbox. See [Networking](/docs/networking/).
+Docker data; your project files stay on the host. These changes apply without
+removing the sandbox:
+
+- `ports`: `fbk start` applies them to an existing sandbox, also while it runs.
+- `env`: applies the next time the sandbox starts. See
+  [Environment variables](#environment-variables).
+- `resources`: apply the next time the sandbox starts, so run `fbk stop && fbk
+  start` for a running sandbox. When you remove the `resources` section, the
+  sandbox goes back to the defaults of 2 vCPUs and `4 GiB`.
+- A larger `volumes.root`: the root disk grows the next time the sandbox starts.
+  See [Root disk](#root-disk).
+- The network rules: `fbk network` changes them. See
+  [Networking](/docs/networking/).
 
 The agent can edit `.firebrick.yml` like any other file in the workspace, so
 review changes you didn't make before you apply them. See

@@ -28,7 +28,9 @@ before the boot, like it applies `env` and grows the root disk
 `fbkd` never restarts a running sandbox for it. `SandboxStarted` sets
 `resources_pending_restart` instead, and the CLI tells the user to run `fbk stop
 && fbk start`. When the change fails, the start fails and the sandbox stays
-stopped with its old resources, like a failed `env` change.
+stopped with its old resources, like a failed `env` change. Values microsandbox
+refuses fail it with `INVALID_ARGUMENT` and its reason, so the user knows what
+to change in `.firebrick.yml`; other failures are `INTERNAL`.
 
 `resources` stays outside the approval of
 [ADR 0037](0037-approve-mounts-and-network-changes-in-the-spec.md): vCPUs and

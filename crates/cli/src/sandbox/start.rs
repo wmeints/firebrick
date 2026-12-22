@@ -143,24 +143,30 @@ pub(super) fn warn_env_pending_restart(started: &SandboxStarted) {
     }
 }
 
-/// Prints a notice to stderr when the running sandbox keeps other vCPUs or memory than the spec's
-/// `resources` until it restarts.
+/// Prints a notice to stderr when the running sandbox keeps other vCPUs or memory than the
+/// `requested` resources until it restarts. Fails when the requested memory isn't a valid size.
 pub(super) fn warn_resources_pending_restart(
     started: &SandboxStarted,
-    resources: &SandboxResources,
-) {
-    if started.resources_pending_restart {
-        eprintln!("{}", resources_pending_warning(resources));
+    requested: Option<&SandboxResources>,
+) -> Result<()> {
+    if let Some(resources) = requested.filter(|_| started.resources_pending_restart) {
+        eprintln!("{}", resources_pending_warning(resources)?);
     }
+
+    Ok(())
 }
 
-/// Returns the notice for resources that apply after the sandbox restarts.
-fn resources_pending_warning(resources: &SandboxResources) -> String {
-    format!(
-        "resources change to {} vCPUs and {} of memory after the sandbox restarts: \
-         fbk stop && fbk start",
-        resources.cpu, resources.memory
-    )
+/// Returns the notice for resources that apply after the sandbox restarts. Fails when the
+/// memory isn't a valid size.
+fn resources_pending_warning(resources: &SandboxResources) -> Result<String> {
+    let memory_mib = firebrick_spec::parse_size_mib(&resources.memory)
+        .with_context(|| format!("invalid resources.memory {:?}", resources.memory))?;
+
+    Ok(format!(
+        "resources change to {} vCPUs and {} after the sandbox restarts: fbk stop && fbk start",
+        resources.cpu,
+        format_mib(memory_mib)
+    ))
 }
 
 /// Prints a notice to stderr when the sandbox's root disk didn't get the size the spec asks for.
@@ -299,19 +305,18 @@ fn start_request(name: &str, workspace: &Path, ports: Option<PortForwards>) -> S
 }
 
 /// Returns the spec's resources, or the defaults when it sets none.
-fn sandbox_resources(spec: &SandboxSpec) -> SandboxResources {
-    let defaults = SandboxResourcesSpec::default();
-    let resources = spec.resources.as_ref().unwrap_or(&defaults);
+fn sandbox_resources(resources: Option<SandboxResourcesSpec>) -> SandboxResources {
+    let resources = resources.unwrap_or_default();
 
     SandboxResources {
         cpu: resources.cpu.into(),
-        memory: resources.memory.clone(),
+        memory: resources.memory,
     }
 }
 
 /// Returns the request that starts the existing sandbox of the spec with the spec's ports,
-/// environment variables, resources and root disk size, and the git identity. The Docker volume keeps the
-/// size it was created with, so the request leaves it empty.
+/// environment variables, resources and root disk size, and the git identity. The Docker volume
+/// keeps the size it was created with, so the request leaves it empty.
 pub(super) fn existing_start_request(
     spec: &SandboxSpec,
     workspace: &Path,
@@ -319,7 +324,7 @@ pub(super) fn existing_start_request(
 ) -> StartSandboxRequest {
     StartSandboxRequest {
         env: Some(env_vars(spec.env.clone())),
-        resources: Some(sandbox_resources(spec)),
+        resources: Some(sandbox_resources(spec.resources.clone())),
         volumes: Some(SandboxVolumes {
             root: spec.volumes.root.clone(),
             ..Default::default()
@@ -401,7 +406,7 @@ pub(super) fn build_start_request(
     workspace: &Path,
     git_identity: Option<GitIdentity>,
 ) -> Result<StartSandboxRequest> {
-    let resources = sandbox_resources(&spec);
+    let resources = sandbox_resources(spec.resources);
     let home = std::env::var_os(firebrick_utils::HOME_VAR);
     let mounts = resolve_mounts(spec.mounts.unwrap_or_default(), workspace, home.as_deref())?;
     let mise = spec.mise.unwrap_or_default();
@@ -470,7 +475,7 @@ pub(crate) async fn ensure_running(
 
     let git_identity = git::host_identity(workspace).await;
     let request = existing_start_request(&spec, workspace, git_identity.clone());
-    let resources = sandbox_resources(&spec);
+    let requested = request.resources.clone();
     let started = match start_if_exists(request, client).await? {
         Some(started) => started,
         None => {
@@ -485,7 +490,7 @@ pub(crate) async fn ensure_running(
 
     warn_failed_forwards(&started);
     warn_env_pending_restart(&started);
-    warn_resources_pending_restart(&started, &resources);
+    warn_resources_pending_restart(&started, requested.as_ref())?;
     warn_root_disk(&started);
     warn_java_trust_store(&started);
 
@@ -588,9 +593,8 @@ mod tests {
         };
 
         assert_eq!(
-            resources_pending_warning(&resources),
-            "resources change to 4 vCPUs and 8Gi of memory after the sandbox restarts: \
-             fbk stop && fbk start"
+            resources_pending_warning(&resources).unwrap(),
+            "resources change to 4 vCPUs and 8 GiB after the sandbox restarts: fbk stop && fbk start"
         );
     }
 

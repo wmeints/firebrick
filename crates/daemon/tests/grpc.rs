@@ -1115,6 +1115,11 @@ async fn stopped_sandbox_gets_the_requested_resources_and_keeps_its_files() {
     let after = guest_resources(&mut client, name).await;
     let (marker, _) = run_command(&mut client, name, "cat", &["/opt/marker"]).await;
 
+    // A start without resources, such as `fbk start <name>`, keeps the changed ones.
+    stop_sandbox(&mut client, name).await;
+    start_and_wait(&mut client, start_request(name)).await;
+    let kept = guest_resources(&mut client, name).await;
+
     daemon.stop().await;
     remove_sandbox(name).await;
 
@@ -1124,6 +1129,8 @@ async fn stopped_sandbox_gets_the_requested_resources_and_keeps_its_files() {
     assert_eq!(after.0, 2);
     assert_has_memory(after.1, 2048);
     assert!(marker.contains("kept"), "marker was lost: {marker:?}");
+    assert_eq!(kept.0, 2);
+    assert_has_memory(kept.1, 2048);
 }
 
 #[tokio::test]

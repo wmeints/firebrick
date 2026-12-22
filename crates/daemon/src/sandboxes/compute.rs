@@ -24,6 +24,17 @@ impl Compute {
     }
 }
 
+/// What to do with the vCPUs and memory of an existing sandbox for the requested ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    /// The sandbox has the requested ones.
+    Keep,
+    /// Change the stopped sandbox to the requested ones.
+    Change,
+    /// The running sandbox gets the requested ones when it restarts.
+    PendingRestart,
+}
+
 /// Gives the stopped sandbox the requested vCPUs and memory when it has other ones, so it boots
 /// with them. Fails when the sandbox's config can't be read or changed.
 pub(super) async fn apply_stopped(
@@ -32,7 +43,7 @@ pub(super) async fn apply_stopped(
 ) -> Result<(), MicrosandboxError> {
     let current = Compute::of(&sb.config()?.spec);
 
-    if current == requested {
+    if action(current, requested, false) == Action::Keep {
         return Ok(());
     }
 
@@ -56,7 +67,20 @@ pub(super) async fn apply_stopped(
 /// Whether the running sandbox has other vCPUs or memory than the requested ones, which it gets
 /// when it restarts. Fails when the sandbox's config can't be read.
 pub(super) fn pending(sb: &SandboxRecord, requested: Compute) -> Result<bool, MicrosandboxError> {
-    Ok(Compute::of(&sb.config()?.spec) != requested)
+    let current = Compute::of(&sb.config()?.spec);
+
+    Ok(action(current, requested, true) == Action::PendingRestart)
+}
+
+/// Decides what to do with a sandbox that has `current` when `requested` is asked for.
+fn action(current: Compute, requested: Compute, running: bool) -> Action {
+    if current == requested {
+        Action::Keep
+    } else if running {
+        Action::PendingRestart
+    } else {
+        Action::Change
+    }
 }
 
 #[cfg(test)]
@@ -82,5 +106,27 @@ mod tests {
                 memory_mib: 8192
             }
         );
+    }
+
+    #[test]
+    fn action_changes_a_stopped_sandbox_and_waits_for_a_running_one() {
+        let compute = |cpus, memory_mib| Compute { cpus, memory_mib };
+        let current = compute(2, 4096);
+        let cases = [
+            (compute(2, 4096), false, Action::Keep),
+            (compute(2, 4096), true, Action::Keep),
+            (compute(4, 4096), false, Action::Change),
+            (compute(2, 8192), false, Action::Change),
+            (compute(4, 4096), true, Action::PendingRestart),
+            (compute(2, 8192), true, Action::PendingRestart),
+        ];
+
+        for (requested, running, expected) in cases {
+            assert_eq!(
+                action(current, requested, running),
+                expected,
+                "{requested:?}, running {running}"
+            );
+        }
     }
 }

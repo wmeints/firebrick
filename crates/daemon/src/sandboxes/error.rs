@@ -1,5 +1,6 @@
 //! The errors of the sandbox management, and the messages that tell the user what went wrong
-//! when microsandbox fails to create, connect to or remove a sandbox.
+//! when microsandbox fails to create, connect to or remove a sandbox, or to change its
+//! resources.
 
 use microsandbox::{MicrosandboxError, Sandbox};
 use microsandbox_image::ImageError;
@@ -111,6 +112,24 @@ pub(super) fn create_error(image: &str, err: &MicrosandboxError) -> SandboxError
     }
 }
 
+/// Turns a failed change of the vCPUs and memory of sandbox `name` into the error the client
+/// sees. microsandbox refusing the values is something the user can fix in the spec; other
+/// failures stay internal.
+pub(super) fn set_resources_error(name: &str, err: &MicrosandboxError) -> SandboxError {
+    match err {
+        MicrosandboxError::InvalidConfig(reason) => SandboxError::invalid_argument(format!(
+            "failed to set the resources of sandbox {name}: {reason}; change resources in \
+             .firebrick.yml"
+        )),
+        _ => SandboxError::internal(format!("failed to set the resources of sandbox {name}")),
+    }
+}
+
+/// Returns the error for vCPUs and memory of sandbox `name` that couldn't be read.
+pub(super) fn read_resources_error(name: &str) -> SandboxError {
+    SandboxError::internal(format!("failed to read the resources of sandbox {name}"))
+}
+
 /// Turns a registry error while pulling `image` into the error the client sees. Registries
 /// such as Docker Hub and GHCR answer an unknown repository with "unauthorized", so they don't
 /// reveal private ones, so that error can also mean the image doesn't exist.
@@ -179,6 +198,30 @@ mod tests {
         assert!(
             matches!(&error, SandboxError::FailedPrecondition(message) if message.contains("set init: false")),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn set_resources_error_tells_how_to_fix_refused_values() {
+        let error = set_resources_error(
+            "dev",
+            &MicrosandboxError::InvalidConfig("memory exceeds the host".to_string()),
+        );
+
+        assert_eq!(
+            error,
+            SandboxError::invalid_argument(
+                "failed to set the resources of sandbox dev: memory exceeds the host; change \
+                 resources in .firebrick.yml"
+            )
+        );
+    }
+
+    #[test]
+    fn set_resources_error_hides_other_failures() {
+        assert_eq!(
+            set_resources_error("dev", &MicrosandboxError::Custom("boom".to_string())),
+            SandboxError::internal("failed to set the resources of sandbox dev")
         );
     }
 

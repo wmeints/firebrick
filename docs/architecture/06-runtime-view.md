@@ -877,13 +877,17 @@ the requested ones with the ones in the sandbox's config
 
 - **Stopped or crashed, other resources:** after syncing the `env`, fbkd changes
   them with `modify().cpus(..).memory(..)` before it boots the sandbox. The
-  sandbox keeps its disks. When that fails, or the config can't be read, the
-  start fails with `INTERNAL` and `failed to set the resources of sandbox
-  <name>`, and the sandbox stays stopped.
+  sandbox keeps its disks. When microsandbox refuses the values, the start fails
+  with `INVALID_ARGUMENT`, its reason and a hint to change `resources` in
+  `.firebrick.yml`; any other failure, or a config that can't be read, fails it
+  with `INTERNAL` and `failed to set the resources of sandbox <name>`. The
+  sandbox stays stopped with its old resources.
 - **Running or starting, other resources:** microsandbox can't resize a running
   sandbox, so fbkd leaves it alone and sets `resources_pending_restart` on
-  `SandboxStarted`; fbk prints `resources change to <cpu> vCPUs and <memory> of
-  memory after the sandbox restarts: fbk stop && fbk start`.
+  `SandboxStarted`; fbk prints `resources change to <cpu> vCPUs and <memory>
+  after the sandbox restarts: fbk stop && fbk start`, such as `8 GiB` for the
+  memory. A config that can't be read fails the start with `INTERNAL` and
+  `failed to read the resources of sandbox <name>`.
 
 The CLI fills in the defaults when the spec has no `resources`, so removing the
 section moves an existing sandbox back to them. A request without `resources`,

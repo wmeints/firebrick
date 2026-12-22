@@ -39,7 +39,10 @@ use tokio::sync::OwnedMutexGuard;
 
 pub use compute::Compute;
 pub use error::SandboxError;
-use error::{connect_failed, create_failed, remove_failed, stop_before_remove_failed};
+use error::{
+    connect_failed, create_failed, read_resources_error, remove_failed, set_resources_error,
+    stop_before_remove_failed,
+};
 pub use ports::PortsListing;
 pub use recreate::PROBE_LABEL;
 use recreate::create_with;
@@ -63,10 +66,8 @@ pub const IMAGE_LABEL: &str = "firebrick.image";
 /// The resources a sandbox gets when it is created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Resources {
-    /// Number of vCPUs.
-    pub cpus: u8,
-    /// Memory in MiB.
-    pub memory_mib: u32,
+    /// Its vCPUs and memory.
+    pub compute: Compute,
     /// Size of the Docker volume in MiB.
     pub docker_volume_mib: u32,
     /// How much the sandbox may add to its workspace, in MiB.
@@ -864,9 +865,10 @@ async fn apply_compute(sb: &SandboxRecord, requested: Option<Compute>) -> Result
         return Ok(());
     };
 
-    compute::apply_stopped(sb, requested)
-        .await
-        .map_err(|err| compute_failed(sb, &err))
+    compute::apply_stopped(sb, requested).await.map_err(|err| {
+        tracing::error!(error = ?err, "failed to set the resources of sandbox {}", sb.name());
+        set_resources_error(sb.name(), &err)
+    })
 }
 
 /// Whether the running sandbox has other vCPUs or memory than the requested ones, if any.
@@ -875,17 +877,11 @@ fn compute_pending_restart(
     requested: Option<Compute>,
 ) -> Result<bool, SandboxError> {
     requested.map_or(Ok(false), |requested| {
-        compute::pending(sb, requested).map_err(|err| compute_failed(sb, &err))
+        compute::pending(sb, requested).map_err(|err| {
+            tracing::error!(error = ?err, "failed to read the resources of sandbox {}", sb.name());
+            read_resources_error(sb.name())
+        })
     })
-}
-
-/// Logs the error and returns the error for vCPUs and memory that couldn't be set or read.
-fn compute_failed(sb: &SandboxRecord, err: &MicrosandboxError) -> SandboxError {
-    tracing::error!(error = ?err, "failed to set the resources of sandbox {}", sb.name());
-    SandboxError::internal(format!(
-        "failed to set the resources of sandbox {}",
-        sb.name()
-    ))
 }
 
 /// Installs the workspace's mise tools in the started sandbox when it has mise enabled.

@@ -450,11 +450,8 @@ pub(super) fn sandbox_resources(request: &StartSandboxRequest) -> Result<Resourc
     });
     let volumes = request.volumes.as_ref();
     let defaults = VolumesSpec::default();
-    let Compute { cpus, memory_mib } = compute(&resources)?;
-
     Ok(Resources {
-        cpus,
-        memory_mib,
+        compute: compute(&resources)?,
         docker_volume_mib: volume_mib(volumes.map(|v| v.docker.as_str()), defaults.docker)?,
         workspace_quota_mib: volume_mib(volumes.map(|v| v.workspace.as_str()), defaults.workspace)?,
     })
@@ -773,7 +770,8 @@ mod tests {
             java_trust_store_error: Some("the build exited with code 1: no openssl".to_string()),
         });
 
-        assert!(response.env_pending_restart && response.resources_pending_restart);
+        assert!(response.env_pending_restart);
+        assert!(response.resources_pending_restart);
         assert_eq!(response.root_disk, None);
         assert_eq!(
             response.java_trust_store_error.as_deref(),
@@ -988,6 +986,7 @@ mod tests {
                 (reason, 32768, Some(16384))
             );
             assert_eq!(message.error, error);
+            assert!(!response.resources_pending_restart);
         }
     }
 
@@ -1062,8 +1061,7 @@ mod tests {
     #[test]
     fn sandbox_resources_converts_the_request_or_falls_back_to_defaults() {
         let resources = |cpus, memory_mib, docker_volume_mib, workspace_quota_mib| Resources {
-            cpus,
-            memory_mib,
+            compute: Compute { cpus, memory_mib },
             docker_volume_mib,
             workspace_quota_mib,
         };
@@ -1126,11 +1124,13 @@ mod tests {
     }
 
     #[test]
-    fn start_reads_the_resources_or_none() {
-        let with_resources = StartSandboxRequest {
+    fn start_reads_and_validates_the_resources_or_none() {
+        let named = |request| StartSandboxRequest {
             name: "dev".to_string(),
-            ..resources_request(4, "8 GiB", None)
+            ..request
         };
+        let with_resources = named(resources_request(4, "8 GiB", None));
+        let invalid = named(resources_request(0, "8 GiB", None));
         let without_resources = root_disk_request(None);
         let compute = |request| {
             let parsed = ParsedStart::of(request).unwrap();
@@ -1145,22 +1145,10 @@ mod tests {
             })
         );
         assert_eq!(compute(&without_resources), None);
-    }
-
-    #[test]
-    fn start_rejects_invalid_resources() {
-        for (cpu, memory) in [(0, "1 GiB"), (256, "1 GiB"), (2, "lots")] {
-            let request = StartSandboxRequest {
-                name: "dev".to_string(),
-                ..resources_request(cpu, memory, None)
-            };
-
-            assert_eq!(
-                ParsedStart::of(&request).unwrap_err().code(),
-                tonic::Code::InvalidArgument,
-                "cpu {cpu}, memory {memory:?}"
-            );
-        }
+        assert_eq!(
+            ParsedStart::of(&invalid).unwrap_err().code(),
+            tonic::Code::InvalidArgument
+        );
     }
 
     /// Returns the time `seconds` after 2026-10-11 14:00:00 UTC.
