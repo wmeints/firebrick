@@ -999,15 +999,18 @@ C4Component
   `private_fs`, `process` for the daemon lock and stdio handles, `text` and
   `version`.
 
-The image, init, mise setting, resources, network rules, mounts and clipboard
-setting apply when a sandbox is created. Changing them in `.firebrick.yml`
-doesn't change an existing sandbox; remove it with `fbk rm` and start it again.
-There are three exceptions: `fbk start` and `fbk run` send `ports` to existing
-and running sandboxes too, so a changed list applies without a restart, `fbk
-network` changes the network switch or rules in `.firebrick.yml` and has `fbkd`
-recreate the sandbox from a disk snapshot, which keeps its disks, and `fbk
-upgrade` recreates the sandbox from the latest version of the spec's image, with
-a fresh root filesystem and Docker disk.
+The image, init, mise setting, network rules, mounts and clipboard setting apply
+when a sandbox is created. Changing them in `.firebrick.yml` doesn't change an
+existing sandbox; remove it with `fbk rm` and start it again. There are four
+exceptions: `fbk start` and `fbk run` send `ports` to existing and running
+sandboxes too, so a changed list applies without a restart, they send
+`resources`, which a stopped sandbox gets before it boots and a running one
+after a restart
+([ADR 0075](decisions/0075-apply-changed-resources-when-a-sandbox-starts.md)),
+`fbk network` changes the network switch or rules in `.firebrick.yml` and has
+`fbkd` recreate the sandbox from a disk snapshot, which keeps its disks, and
+`fbk upgrade` recreates the sandbox from the latest version of the spec's image,
+with a fresh root filesystem and Docker disk.
 
 ## Base image
 

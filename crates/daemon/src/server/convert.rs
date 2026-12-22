@@ -16,7 +16,7 @@ use crate::sandboxes::provision::mise::MiseUpdate;
 use crate::sandboxes::provision::network;
 use crate::sandboxes::provision::pull::PullUpdate;
 use crate::sandboxes::{
-    NoticeReason, PortsListing, Resources, RootDiskNotice, SandboxError, SandboxInfo,
+    Compute, NoticeReason, PortsListing, Resources, RootDiskNotice, SandboxError, SandboxInfo,
     StartProgress, StartSandbox, Started, Upgrade,
 };
 use crate::secrets::Secret;
@@ -36,6 +36,7 @@ pub(super) struct ParsedStart {
     mounts: Vec<MountSpec>,
     env: Option<BTreeMap<String, String>>,
     root_disk_mib: Option<u32>,
+    compute: Option<Compute>,
 }
 
 impl ParsedStart {
@@ -51,6 +52,7 @@ impl ParsedStart {
             mounts: mount_specs(&request.mounts),
             env: request.env.as_ref().map(env_vars).transpose()?,
             root_disk_mib: root_disk_mib(request)?,
+            compute: request.resources.as_ref().map(compute).transpose()?,
         })
     }
 }
@@ -76,6 +78,7 @@ pub(super) fn start_sandbox_from<'a>(
         env: parsed.env.as_ref(),
         git_identity: request.git_identity.as_ref().map(git_identity),
         root_disk_mib: parsed.root_disk_mib,
+        compute: parsed.compute,
     }
 }
 
@@ -163,6 +166,7 @@ pub(super) fn sandbox_started(started: Started) -> SandboxStarted {
     SandboxStarted {
         env_pending_restart: started.env_pending_restart,
         root_disk: started.root_disk.map(root_disk_notice),
+        resources_pending_restart: started.resources_pending_restart,
         java_trust_store_error: started.java_trust_store_error,
         forwards: report.open.into_iter().map(port_forward).collect(),
         failed_forwards: report
@@ -446,16 +450,24 @@ pub(super) fn sandbox_resources(request: &StartSandboxRequest) -> Result<Resourc
     });
     let volumes = request.volumes.as_ref();
     let defaults = VolumesSpec::default();
+    Ok(Resources {
+        compute: compute(&resources)?,
+        docker_volume_mib: volume_mib(volumes.map(|v| v.docker.as_str()), defaults.docker)?,
+        workspace_quota_mib: volume_mib(volumes.map(|v| v.workspace.as_str()), defaults.workspace)?,
+    })
+}
+
+/// Converts the requested resources to vCPUs and MiB of memory, failing with `InvalidArgument`
+/// on a vCPU count outside 1 to 255 or an invalid memory size.
+fn compute(resources: &SandboxResources) -> Result<Compute, SandboxError> {
     let cpus = u8::try_from(resources.cpu)
         .ok()
         .filter(|cpus| *cpus > 0)
         .ok_or_else(|| SandboxError::InvalidArgument("cpu must be between 1 and 255".into()))?;
 
-    Ok(Resources {
+    Ok(Compute {
         cpus,
         memory_mib: parse_size_mib(&resources.memory)?,
-        docker_volume_mib: volume_mib(volumes.map(|v| v.docker.as_str()), defaults.docker)?,
-        workspace_quota_mib: volume_mib(volumes.map(|v| v.workspace.as_str()), defaults.workspace)?,
     })
 }
 
@@ -754,10 +766,12 @@ mod tests {
             forwards: report,
             env_pending_restart: true,
             root_disk: None,
+            resources_pending_restart: true,
             java_trust_store_error: Some("the build exited with code 1: no openssl".to_string()),
         });
 
         assert!(response.env_pending_restart);
+        assert!(response.resources_pending_restart);
         assert_eq!(response.root_disk, None);
         assert_eq!(
             response.java_trust_store_error.as_deref(),
@@ -972,6 +986,7 @@ mod tests {
                 (reason, 32768, Some(16384))
             );
             assert_eq!(message.error, error);
+            assert!(!response.resources_pending_restart);
         }
     }
 
@@ -981,6 +996,7 @@ mod tests {
             forwards: ForwardReport::default(),
             env_pending_restart: false,
             root_disk: Some(notice),
+            resources_pending_restart: false,
             java_trust_store_error: None,
         }
     }
@@ -1045,8 +1061,7 @@ mod tests {
     #[test]
     fn sandbox_resources_converts_the_request_or_falls_back_to_defaults() {
         let resources = |cpus, memory_mib, docker_volume_mib, workspace_quota_mib| Resources {
-            cpus,
-            memory_mib,
+            compute: Compute { cpus, memory_mib },
             docker_volume_mib,
             workspace_quota_mib,
         };
@@ -1106,6 +1121,34 @@ mod tests {
                 "cpu {cpu}, memory {memory:?}, docker {docker:?} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn start_reads_and_validates_the_resources_or_none() {
+        let named = |request| StartSandboxRequest {
+            name: "dev".to_string(),
+            ..request
+        };
+        let with_resources = named(resources_request(4, "8 GiB", None));
+        let invalid = named(resources_request(0, "8 GiB", None));
+        let without_resources = root_disk_request(None);
+        let compute = |request| {
+            let parsed = ParsedStart::of(request).unwrap();
+            start_sandbox_from(request, &parsed).compute
+        };
+
+        assert_eq!(
+            compute(&with_resources),
+            Some(Compute {
+                cpus: 4,
+                memory_mib: 8192
+            })
+        );
+        assert_eq!(compute(&without_resources), None);
+        assert_eq!(
+            ParsedStart::of(&invalid).unwrap_err().code(),
+            tonic::Code::InvalidArgument
+        );
     }
 
     /// Returns the time `seconds` after 2026-10-11 14:00:00 UTC.

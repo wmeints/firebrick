@@ -3,7 +3,7 @@
 
 use super::error::SandboxError;
 use super::root_disk;
-use super::{IMAGE_LABEL, Resources, StartSandbox};
+use super::{Compute, IMAGE_LABEL, Resources, StartSandbox};
 use crate::forward::{self};
 use crate::guest::clipboard::{self, Clipboards};
 use crate::guest::netlog::NetLogs;
@@ -82,6 +82,7 @@ impl SandboxSettings {
             .map(|(host, guest)| Workspace { host, guest });
         let workdir = spec.runtime.workdir.as_deref();
         let root_disk_mib = root_disk::current_mib(&spec);
+        let compute = Compute::of(&spec);
 
         Ok(Self {
             name: handle.name().to_string(),
@@ -91,8 +92,7 @@ impl SandboxSettings {
             workspace,
             init: spec.init.is_some(),
             resources: Resources {
-                cpus: spec.resources.cpus,
-                memory_mib: spec.resources.memory_mib,
+                compute,
                 docker_volume_mib: docker_volume_mib(&spec.mounts),
                 workspace_quota_mib: workspace_quota_mib(&spec.mounts, workdir),
             },
@@ -427,8 +427,8 @@ const INIT_PATH: &str = "/sbin/init";
 /// Gives the sandbox its vCPUs, memory and Docker volume.
 fn with_resources(builder: SandboxBuilder, resources: Resources) -> SandboxBuilder {
     builder
-        .cpus(resources.cpus)
-        .memory(resources.memory_mib)
+        .cpus(resources.compute.cpus)
+        .memory(resources.compute.memory_mib)
         // A private ext4 disk, because Docker's overlayfs storage can't sit on the overlayfs
         // root. It lives until the sandbox is removed.
         .volume(DOCKER_DATA_PATH, |m| {
@@ -482,10 +482,13 @@ mod tests {
             env,
             git_identity: None,
             root_disk_mib: None,
+            compute: None,
         };
         let resources = Resources {
-            cpus: 1,
-            memory_mib: 512,
+            compute: Compute {
+                cpus: 1,
+                memory_mib: 512,
+            },
             docker_volume_mib: 1024,
             workspace_quota_mib: 4 * 1024,
         };

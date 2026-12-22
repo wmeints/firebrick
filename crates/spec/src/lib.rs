@@ -130,7 +130,7 @@ impl MiseSpec {
 }
 
 /// CPU and memory resources assigned to a sandbox.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxResourcesSpec {
     pub cpu: u8,

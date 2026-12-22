@@ -133,6 +133,9 @@ message NetworkPolicy {
   optional string proxy = 5;
 }
 
+// The vCPUs and memory of a sandbox. A new sandbox gets them when it is created, and a stopped
+// one when it starts. Unset means the defaults for a new sandbox and keeps those of an existing
+// one.
 message SandboxResources {
   uint32 cpu = 1;
   string memory = 2;
@@ -206,6 +209,9 @@ message SandboxStarted {
   // JAVA_TOOL_OPTIONS points at, for example because the image has no OpenSSL 3.2 or newer. Says
   // why. The sandbox still started, but Java doesn't trust the interception CA.
   optional string java_trust_store_error = 5;
+  // Set when the sandbox was already running and the requested resources differ from the vCPUs
+  // and memory it runs with. They apply after the sandbox restarts.
+  bool resources_pending_restart = 6;
 }
 
 // Why the root disk of an existing sandbox didn't get the requested size.
