@@ -64,7 +64,7 @@ jobs:
 
       # Installs the Rust toolchain and protoc pinned in mise.toml. Ubuntu 22.04's apt protoc (3.12)
       # rejects proto3 optional fields.
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           # Only what the build needs, so no other tool runs in this privileged job.
           install_args: rust protoc
@@ -183,7 +183,7 @@ jobs:
           ref: ${{ env.TAG }}
 
       # Installs the Rust toolchain and the protoc that firebrick-proto's build script needs to verify the crate.
-      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           # Only what the build needs, so no other tool runs in this privileged job.
           install_args: rust protoc
@@ -244,7 +244,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ env.TAG }}
           files: dist/*
