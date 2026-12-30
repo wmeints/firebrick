@@ -1,4 +1,20 @@
 # cargo-audit configuration, read by `cargo audit` and the audit workflow
 # (ADR 0046). Each ignored advisory gives the reason it doesn't apply.
 [advisories]
-ignore = []
+ignore = [
+  # Denial of service through D-Bus messages in zbus 4.4.0 and zvariant 4.2.0,
+  # fixed in zbus 5.19.2 and zvariant 5.15.2. Both are in Cargo.lock through
+  # microsandbox -> keyring 3.6.3 -> secret-service -> zbus -> zvariant, and
+  # keyring 3.6.3 requires zbus 4, so no upgrade fixes them. They are never
+  # compiled: keyring only uses them with its `async-secret-service` feature,
+  # and microsandbox enables `linux-native-sync-persistent` instead, which uses
+  # libdbus. These commands print "nothing to print" as long as that holds:
+  #   cargo tree --locked --workspace --all-features --target all -e all \
+  #     -i zbus@4.4.0
+  #   cargo tree --locked --workspace --all-features --target all -e all \
+  #     -i zvariant@4.2.0
+  # Remove these entries once zbus 4 leaves Cargo.lock.
+  "RUSTSEC-2026-0724",
+  "RUSTSEC-2026-0740",
+  "RUSTSEC-2026-0741",
+]
