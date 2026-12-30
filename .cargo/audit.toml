@@ -1,21 +1,4 @@
 # cargo-audit configuration, read by `cargo audit` and the audit workflow
 # (ADR 0046). Each ignored advisory gives the reason it doesn't apply.
 [advisories]
-ignore = [
-  # Marvin Attack: timing side channel in RSA decryption and signing in the
-  # `rsa` crate, with no fixed version. russh enables its `rsa` feature by
-  # default, and firebrick-daemon and microsandbox both depend on russh with
-  # its default features, so the crate can't be removed. Firebrick and
-  # microsandbox only create and use Ed25519 keys, so no RSA private-key
-  # operation runs.
-  "RUSTSEC-2023-0071",
-  # Wrong scalar multiplication results in the AVX-512 backend of
-  # curve25519-dalek 4.1.3, fixed in 5.1.0. The 4.1.3 copy comes in through
-  # x25519-dalek -> age -> microsandbox, which no semver-compatible update
-  # moves. In 4.x the AVX-512 backend only compiles on a nightly rustc, and
-  # Firebrick builds with the stable toolchain pinned in mise.toml. The bug
-  # also only affects Edwards and Ristretto points, not the x-only X25519
-  # that x25519-dalek uses. Remove this entry once microsandbox moves to a
-  # fixed curve25519-dalek.
-  "RUSTSEC-2026-0620",
-]
+ignore = []
